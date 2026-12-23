@@ -45,6 +45,11 @@ Rebuild the standalone lifetime HTML using `bun scrubbers/lifetime/bundle.mjs`. 
 ### Tile demand tracks
 The lifetime viewer includes a synchronized track for budget breaks when a tile is needed now, progress permitted without a required-for-draw tile, and ready tile drops. Previous/Next jumps to an exact recorded event; a ready drop carries the exact producer/pool/backing ID and selects that backing. The two demand tracks are producer-level evidence, not a pool or backing attribution, and readiness at drop is not proof that it was still needed. No causal conclusion follows from juxtaposition alone. Older projections without these events show an empty track.
 
+### Future screenshot-coordinate correlation
+The existing instrumentation includes layer-space tile/viewport rectangles, quad-local rectangles, quad-to-target transforms and some frame/submission metadata. These are not sufficient to safely paint screenshot-pixel outlines from an arbitrary nearby screenshot: a render pass can be embedded, clipped, scaled, or presented later.
+
+The viewer has an explicit optional local `TileLedger.ScreenshotRegion` consumer contract for **future opt-in** capture instrumentation. A producer must witness the same screenshot capture and supply `coordinate_space: "screenshot-pixels"`, `capture_source_id`, `capture_frame_sequence`, `capture_ts` (the corresponding Screenshot event timestamp in microseconds), `producer_pid`, `pool_id`, `backing_id`, `pixel_width`, `pixel_height`, and a clipped integer `rect_x/y/w/h` in that captured bitmap. The region must come from the exact captured compositor frame with render-pass, viewport and device-pixel transforms applied. The existing four Chromium source patches **do not emit this event yet**. Until a verified capture producer exists, a screenshot shows no inferred overlay. The consumer checks exact capture identity, uniqueness, selected backing namespace, dimensions and rectangle bounds; generated tests cover rejected ambiguous and mismatched evidence. No automatic desktop capture, remote capture, or transfer is introduced.
+
 ### Interpretation
 
 - A draw quad is not a backing texture; a visible rectangle intersection does not prove a resource was drawn.

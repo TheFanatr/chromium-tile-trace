@@ -1,4 +1,4 @@
-import {lifetimes} from './lifetimes.mjs';
+import {lifetimes,regionsForScreenshot} from './lifetimes.mjs';
 const $=id=>document.getElementById(id),ns='http://www.w3.org/2000/svg';
 const mm=n=>Number.isFinite(n)?(n/1048576).toFixed(2)+' MiB':'unknown',color={'in-use':'#60aee5',busy:'#ffae58',unused:'#708092'};
 const sv=(parent,t,attrs,text)=>{const e=document.createElementNS(ns,t);for(const[k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=String(text);parent.append(e);return e};
@@ -11,8 +11,16 @@ function demo(){const p=1,k=-7;const E=(name,t,id,rest)=>({name:'TileLedger.'+na
 function valid(m){if(m?.schema!==1||!Array.isArray(m.groups)||m.groups.length>200||!m.groups.every(g=>Number.isSafeInteger(g.pid)&&Number.isSafeInteger(g.pool)&&Number.isFinite(g.begin)&&Number.isFinite(g.end)&&g.end>=g.begin&&Array.isArray(g.samples)&&g.samples.length<=200000&&Array.isArray(g.lanes)&&g.lanes.length<=20000&&Array.isArray(g.markers)))throw Error('Invalid lifetime projection');return m}
 function mount(m){model=valid(m);$('pool').replaceChildren();let best=0;model.groups.forEach((g,i)=>{if(g.samples.length>model.groups[best].samples.length)best=i;let o=el($('pool'),'option',g.pid+' / '+g.pool+' · '+g.samples.length+' samples');o.value=i});$('pool').value=best;selectGroup()}
 function selectGroup(){const g=model.groups[+$('pool').value];if(!g)return;selected=null;shotPick=null;needPick=null;$('time').max=Math.max(1,Math.ceil((g.end-g.begin)/1000));const target=g.markers.find(x=>x.frame===47)?.ts??g.begin;$('time').value=Math.round((target-g.begin)/1000);$('status').textContent=g.lanes.length+' backing IDs · '+g.samples.filter(x=>x.exact).length+'/'+g.samples.length+' exact cuts · producer '+g.pid+', pool '+g.pool;draw()}
-function showImage(g,t){const all=(model.screenshots??[]).filter(s=>Number.isFinite(s.ts)&&s.ts>=g.begin&&s.ts<=g.end&&typeof s.src==='string'&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s.src));$('strip').replaceChildren();if(!all.length){$('shot').style.display='none';$('shotinfo').textContent='No screenshots available for this window.';return}
+function showImage(g,t){const all=(model.screenshots??[]).filter(s=>Number.isFinite(s.ts)&&s.ts>=g.begin&&s.ts<=g.end&&typeof s.src==='string'&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s.src));$('strip').replaceChildren();$('shotoverlay').replaceChildren();$('shotgeometry').textContent='';$('shot').onload=null;if(!all.length){$('shot').style.display='none';$('shotinfo').textContent='No screenshots available for this window.';return}
  const closest=shotPick&&all.includes(shotPick)?shotPick:all.reduce((a,b)=>Math.abs(a.ts-t)<=Math.abs(b.ts-t)?a:b);$('shot').src=closest.src;$('shot').style.display='block';$('shotinfo').textContent=(closest.frame?'Frame '+closest.frame+' · ':'')+((closest.ts-g.begin)/1000).toFixed(1)+' ms · '+closest.source+' · offset from cursor '+((closest.ts-t)/1000).toFixed(1)+' ms';
+
+ const drawRegions=()=>{const img=$('shot'),overlay=$('shotoverlay');overlay.replaceChildren();if(img.getAttribute('src')!==closest.src)return;
+  if(selected===null){$('shotgeometry').textContent='Select a backing to check for exact screenshot-pixel geometry.';return}
+  const regions=regionsForScreenshot(model,closest,g.pid,g.pool,selected,img.naturalWidth,img.naturalHeight);
+  $('shotgeometry').textContent=regions.length?regions.length+' recorded screenshot-pixel regions for backing #'+selected:'No exact screenshot-coordinate witness for backing #'+selected+'; no overlay inferred.';
+  for(const r of regions){const box=el(overlay,'div');box.className='shot-region';box.style.left=(100*r.x/r.width)+'%';box.style.top=(100*r.y/r.height)+'%';box.style.width=(100*r.w/r.width)+'%';box.style.height=(100*r.h/r.height)+'%';}
+ };
+ $('shot').onload=drawRegions; if($('shot').complete)drawRegions();
  for(const s of all){const b=el($('strip'),'button');b.className='thumb';b.setAttribute('aria-pressed',String(s===closest));const pic=el(b,'img');pic.src=s.src;pic.alt=s.frame?'Frame '+s.frame:'Trace screenshot';el(b,'span',s.frame?'Frame '+s.frame:((s.ts-g.begin)/1000).toFixed(0)+' ms');b.onclick=()=>{shotPick=s;$('time').value=Math.max(0,Math.round((s.ts-g.begin)/1000));draw()}}
 }
 

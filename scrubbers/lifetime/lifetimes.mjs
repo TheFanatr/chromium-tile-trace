@@ -13,7 +13,7 @@ export function lifetimes(input){
  const samples=new Map(), lifecycle=new Map(), markers=[], screenshots=[];
  for(const e of raw){
   const a=args(e);
-  if(e.name==='Screenshot'&&typeof a.snapshot==='string'&&a.snapshot.length<=4000000&&/^[A-Za-z0-9+/=]+$/.test(a.snapshot)&&screenshots.length<200){const mime=a.snapshot.startsWith('iVBOR')?'image/png':a.snapshot.startsWith('/9j/')?'image/jpeg':null;if(mime)screenshots.push({ts:e.ts,source:'Opt-in trace screenshot event timestamp; expected display time is an estimate, not a backing join',expectedDisplayTime:num(a.expected_display_time)?a.expected_display_time:null,frameSequence:int(a.frame_sequence)?a.frame_sequence:null,src:'data:'+mime+';base64,'+a.snapshot})};
+  if(e.name==='Screenshot'&&typeof a.snapshot==='string'&&a.snapshot.length<=4000000&&/^[A-Za-z0-9+/=]+$/.test(a.snapshot)&&screenshots.length<200){const mime=a.snapshot.startsWith('iVBOR')?'image/png':a.snapshot.startsWith('/9j/')?'image/jpeg':null;if(mime)screenshots.push({ts:e.ts,source:'Opt-in trace screenshot event timestamp; expected display time is an estimate, not a backing join',expectedDisplayTime:num(a.expected_display_time)?a.expected_display_time:null,frameSequence:int(a.frame_sequence)?a.frame_sequence:null,sourceId:int(a.source_id)?a.source_id:null,src:'data:'+mime+';base64,'+a.snapshot})};
   if(e.name==='TimeStamp'&&/^fixture-frame:\d+$/.test(a.message??''))markers.push({pid:e.pid,ts:e.ts,frame:Number(a.message.split(':')[1])});
   if(e.name==='TileLedger.Sample'&&int(a.pool_id)&&int(a.sample_id)){
    const k=key(e,a);if(!samples.has(k))samples.set(k,{k,pid:e.pid,pool:a.pool_id,ts:e.ts,id:a.sample_id,hard:num(a.hard_bytes)?a.hard_bytes:null,soft:num(a.soft_bytes)?a.soft_bytes:null,charged:a.charged_bytes,exact:cuts.get(k)?.exact===true,rows:new Map()});
@@ -56,7 +56,7 @@ export function lifetimes(input){
   const begin=seq[0].ts,end=seq.at(-1).ts;
   out.push({pid,pool,begin,end,samples:seq.map(({ts,id,exact,charged,hard,soft})=>({ts,id,exact,charged,hard,soft})),lanes:[...lanes.values()].sort((a,b)=>a.first-b.first||a.id-b.id),markers:markers.filter(m=>m.pid===pid&&m.ts>=begin&&m.ts<=end),needEvents:needEvents.filter(e=>e.pid===pid&&e.ts>=begin&&e.ts<=end&&(e.kind!=="drop"||e.pool===pool))});
  }
- return {schema:1,groups:out,screenshots:screenshots.sort((a,b)=>a.ts-b.ts)};
+ return {schema:1,groups:out,screenshots:screenshots.sort((a,b)=>a.ts-b.ts),screenshotRegions:screenGeometry(raw)};
 }
 
 export function needEvidence(events){
@@ -69,4 +69,27 @@ export function needEvidence(events){
   out.push({ts:e.ts,pid:e.pid,kind,tile:int(a.tile_id)?a.tile_id:null,layer:int(a.layer_id)?a.layer_id:null,revision:int(a.content_revision??a.tree_revision)?(a.content_revision??a.tree_revision):null,...(kind==='drop'?{pool:a.pool_id,backing:a.backing_id}:{})});
  }
  return out.sort((a,b)=>a.ts-b.ts);
+}
+
+// Contract for future opt-in screenshot capture instrumentation. These events
+// must be produced by the same captured-frame witness, not a time heuristic.
+export function screenGeometry(events){
+ const regions=[];
+ for(const e of events){
+  if(e.name!=='TileLedger.ScreenshotRegion')continue;
+  const a=args(e),i=[a.capture_source_id,a.capture_frame_sequence,a.capture_ts,a.producer_pid,a.pool_id,a.backing_id,a.pixel_width,a.pixel_height,a.rect_x,a.rect_y,a.rect_w,a.rect_h];
+  if(!i.every(int)||a.coordinate_space!=='screenshot-pixels'||a.capture_frame_sequence<0||a.pixel_width<=0||a.pixel_height<=0||a.rect_x<0||a.rect_y<0||a.rect_w<=0||a.rect_h<=0||a.rect_w>a.pixel_width-a.rect_x||a.rect_h>a.pixel_height-a.rect_y)continue;
+  regions.push({sourceId:a.capture_source_id,frameSequence:a.capture_frame_sequence,ts:a.capture_ts,pid:a.producer_pid,pool:a.pool_id,backing:a.backing_id,width:a.pixel_width,height:a.pixel_height,x:a.rect_x,y:a.rect_y,w:a.rect_w,h:a.rect_h});
+  if(regions.length>=20000)break;
+ }
+ return regions;
+}
+export function regionsForScreenshot(model,shot,pid,pool,backing,width,height){
+ if(!shot||![shot.sourceId,shot.frameSequence,shot.ts,pid,pool,backing,width,height].every(int)||width<=0||height<=0)return [];
+ const same=s=>s.sourceId===shot.sourceId&&s.frameSequence===shot.frameSequence&&s.ts===shot.ts;
+ if((model.screenshots??[]).filter(same).length!==1)return [];
+ const rows=(model.screenshotRegions??[]).filter(r=>same(r)&&r.pid===pid&&r.pool===pool&&r.backing===backing&&r.width===width&&r.height===height&&[r.x,r.y,r.w,r.h].every(int)&&r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.w<=width-r.x&&r.h<=height-r.y);
+ // Multiple separate visible fragments may be present. Conflicting capture
+ // dimensions are not silently reprojected to this bitmap.
+ return rows.filter((r,i)=>rows.findIndex(x=>x.x===r.x&&x.y===r.y&&x.w===r.w&&x.h===r.h)===i);
 }

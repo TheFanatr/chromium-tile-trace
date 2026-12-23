@@ -1,12 +1,12 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src data:;connect-src 'none'">
 <title>Chromium Tile Trace · Backing lifetimes</title>
 <style>
-:root{color-scheme:dark;background:#10151d;color:#edf0f6;font:14px/1.45 system-ui}*{box-sizing:border-box}body{margin:0}main{padding:20px;max-width:1500px;margin:auto}h1{font-size:clamp(1.7rem,4vw,2.45rem);margin:.1em 0;letter-spacing:-.04em}p{margin:6px 0}.muted{color:#a6b5c4}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0}input,select,button{font:inherit;max-width:100%}input[type=range]{flex:1;min-width:140px;accent-color:#71dfd6}button,select{background:#192731;color:#f0f7fe;border:1px solid #516674;border-radius:3px;padding:7px}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #71dfd6;outline-offset:2px}.panel{min-width:0;border:1px solid #354553;background:#141e28;padding:12px;margin:12px 0}.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px}.scroll{min-width:0;max-height:560px;overflow:auto;border:1px solid #354553;background:#101820}svg{display:block;min-width:940px;width:100%;height:auto;font:11px system-ui}#memory{min-width:650px}#memorybox{min-width:0;max-width:100%;overflow:auto}.shot{max-width:100%;height:auto;border:1px solid #354553}.strip{display:flex;overflow:auto;gap:8px;margin-top:10px;padding-bottom:5px}.thumb{flex:0 0 118px;display:grid;gap:4px;text-align:left;padding:4px}.thumb img{width:108px;height:61px;object-fit:contain;background:#101820}.thumb[aria-pressed=true]{border:2px solid #71dfd6}.swatches{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.swatches span:before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;background:var(--c)}#detail{white-space:pre-wrap;overflow-wrap:anywhere}.tick{fill:#a6b5c4}.rowlabel{fill:#e7ebf0}.selected{fill:#263849} @media(max-width:760px){main{padding:10px}.split{grid-template-columns:minmax(0,1fr)}}
+:root{color-scheme:dark;background:#10151d;color:#edf0f6;font:14px/1.45 system-ui}*{box-sizing:border-box}body{margin:0}main{padding:20px;max-width:1500px;margin:auto}h1{font-size:clamp(1.7rem,4vw,2.45rem);margin:.1em 0;letter-spacing:-.04em}p{margin:6px 0}.muted{color:#a6b5c4}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0}input,select,button{font:inherit;max-width:100%}input[type=range]{flex:1;min-width:140px;accent-color:#71dfd6}button,select{background:#192731;color:#f0f7fe;border:1px solid #516674;border-radius:3px;padding:7px}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #71dfd6;outline-offset:2px}.panel{min-width:0;border:1px solid #354553;background:#141e28;padding:12px;margin:12px 0}.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px}.scroll{min-width:0;max-height:560px;overflow:auto;border:1px solid #354553;background:#101820}svg{display:block;min-width:940px;width:100%;height:auto;font:11px system-ui}#memory{min-width:650px}#memorybox{min-width:0;max-width:100%;overflow:auto}.shot-frame{display:inline-block;position:relative;max-width:100%;line-height:0;vertical-align:top}.shot{display:block;max-width:100%;height:auto;border:1px solid #354553}.shot-overlay{position:absolute;inset:1px;pointer-events:none;overflow:hidden}.shot-region{position:absolute;border:2px solid #ff5d96;background:#ff5d9622}.strip{display:flex;overflow:auto;gap:8px;margin-top:10px;padding-bottom:5px}.thumb{flex:0 0 118px;display:grid;gap:4px;text-align:left;padding:4px}.thumb img{width:108px;height:61px;object-fit:contain;background:#101820}.thumb[aria-pressed=true]{border:2px solid #71dfd6}.swatches{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.swatches span:before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;background:var(--c)}#detail{white-space:pre-wrap;overflow-wrap:anywhere}.tick{fill:#a6b5c4}.rowlabel{fill:#e7ebf0}.selected{fill:#263849} @media(max-width:760px){main{padding:10px}.split{grid-template-columns:minmax(0,1fr)}}
 </style>
 <main><h1>Backing lifetimes</h1><p class="muted">Every row is one backing ID in a specific producer process and pool. Rectangles span consecutive verified census cuts, not inferred allocation events. Missing/invalid cuts, destruction or long gaps break the line. A dot is a single observed census. Pool residence and tile necessity are different. Release means the producer relinquishes a lease; busy means the backing remains charged until the compositor returns it. Neither proves that a tile is still required.</p>
 <div class="controls"><label>Local trace or projection <input id="file" type="file" accept=".json,.gz"></label><button id="demo">Generated example</button><label>Producer pool <select id="pool"></select></label><label>Window <select id="zoom"><option value="2">2 s</option><option value="5" selected>5 s</option><option value="full">Full trace</option></select></label></div><p id="status" role="status" class="muted"></p>
 <div class="controls"><button id="first">Start</button><input id="time" aria-label="Trace time" type="range" min="0" max="1" value="0" step="1"><output id="position"></output><button id="last">End</button></div>
-<div class="split"><section class="panel"><h2>Budget and charged backing</h2><div id="memorybox"><svg id="memory" viewBox="0 0 1000 170" role="img" aria-label="Backing memory and budget over time"></svg></div><div id="metrics" class="muted"></div></section><section class="panel"><h2>Screenshot in this window</h2><div id="shotinfo" class="muted">No screenshot event loaded.</div><img id="shot" class="shot" style="display:none" alt="Local traced viewport screenshot"><div id="strip" class="strip"></div></section></div>
+<div class="split"><section class="panel"><h2>Budget and charged backing</h2><div id="memorybox"><svg id="memory" viewBox="0 0 1000 170" role="img" aria-label="Backing memory and budget over time"></svg></div><div id="metrics" class="muted"></div></section><section class="panel"><h2>Screenshot in this window</h2><div id="shotinfo" class="muted">No screenshot event loaded.</div><div class="shot-frame"><img id="shot" class="shot" style="display:none" alt="Local traced viewport screenshot"><div id="shotoverlay" class="shot-overlay" aria-hidden="true"></div></div><p id="shotgeometry" class="muted"></p><div id="strip" class="strip"></div></section></div>
 <section class="panel" aria-labelledby="needHeading"><h2 id="needHeading">Tile demand and missing backing</h2>
 <p class="muted">Demand events belong to this producer's trace clock, not to a specific backing or necessarily this pool. Ready drops contain an exact pool/backing ID; readiness is not proof of current necessity. Click a mark to align the screenshot and memory cursor.</p>
 <div class="controls"><label>Jump by event <select id="eventkind"><option value="missing">Proceeded without required tile</option><option value="budget">Needed-now budget failure</option><option value="drop">Ready tile dropped</option><option value="all">Any evidence</option></select></label><button id="eventprev">Previous event</button><button id="eventnext">Next event</button><output id="needcount"></output></div>
@@ -126,7 +126,7 @@
       if (e.name === "Screenshot" && typeof a.snapshot === "string" && a.snapshot.length <= 4000000 && /^[A-Za-z0-9+/=]+$/.test(a.snapshot) && screenshots.length < 200) {
         const mime = a.snapshot.startsWith("iVBOR") ? "image/png" : a.snapshot.startsWith("/9j/") ? "image/jpeg" : null;
         if (mime)
-          screenshots.push({ ts: e.ts, source: "Opt-in trace screenshot event timestamp; expected display time is an estimate, not a backing join", expectedDisplayTime: num(a.expected_display_time) ? a.expected_display_time : null, frameSequence: int(a.frame_sequence) ? a.frame_sequence : null, src: "data:" + mime + ";base64," + a.snapshot });
+          screenshots.push({ ts: e.ts, source: "Opt-in trace screenshot event timestamp; expected display time is an estimate, not a backing join", expectedDisplayTime: num(a.expected_display_time) ? a.expected_display_time : null, frameSequence: int(a.frame_sequence) ? a.frame_sequence : null, sourceId: int(a.source_id) ? a.source_id : null, src: "data:" + mime + ";base64," + a.snapshot });
       }
       if (e.name === "TimeStamp" && /^fixture-frame:\d+$/.test(a.message ?? ""))
         markers.push({ pid: e.pid, ts: e.ts, frame: Number(a.message.split(":")[1]) });
@@ -195,7 +195,7 @@
       const begin = seq[0].ts, end = seq.at(-1).ts;
       out.push({ pid, pool, begin, end, samples: seq.map(({ ts, id, exact, charged, hard, soft }) => ({ ts, id, exact, charged, hard, soft })), lanes: [...lanes.values()].sort((a, b) => a.first - b.first || a.id - b.id), markers: markers.filter((m) => m.pid === pid && m.ts >= begin && m.ts <= end), needEvents: needEvents.filter((e) => e.pid === pid && e.ts >= begin && e.ts <= end && (e.kind !== "drop" || e.pool === pool)) });
     }
-    return { schema: 1, groups: out, screenshots: screenshots.sort((a, b) => a.ts - b.ts) };
+    return { schema: 1, groups: out, screenshots: screenshots.sort((a, b) => a.ts - b.ts), screenshotRegions: screenGeometry(raw) };
   }
   function needEvidence(events) {
     const out = [];
@@ -209,6 +209,29 @@
       out.push({ ts: e.ts, pid: e.pid, kind, tile: int(a.tile_id) ? a.tile_id : null, layer: int(a.layer_id) ? a.layer_id : null, revision: int(a.content_revision ?? a.tree_revision) ? a.content_revision ?? a.tree_revision : null, ...kind === "drop" ? { pool: a.pool_id, backing: a.backing_id } : {} });
     }
     return out.sort((a, b) => a.ts - b.ts);
+  }
+  function screenGeometry(events) {
+    const regions = [];
+    for (const e of events) {
+      if (e.name !== "TileLedger.ScreenshotRegion")
+        continue;
+      const a = args2(e), i = [a.capture_source_id, a.capture_frame_sequence, a.capture_ts, a.producer_pid, a.pool_id, a.backing_id, a.pixel_width, a.pixel_height, a.rect_x, a.rect_y, a.rect_w, a.rect_h];
+      if (!i.every(int) || a.coordinate_space !== "screenshot-pixels" || a.capture_frame_sequence < 0 || a.pixel_width <= 0 || a.pixel_height <= 0 || a.rect_x < 0 || a.rect_y < 0 || a.rect_w <= 0 || a.rect_h <= 0 || a.rect_w > a.pixel_width - a.rect_x || a.rect_h > a.pixel_height - a.rect_y)
+        continue;
+      regions.push({ sourceId: a.capture_source_id, frameSequence: a.capture_frame_sequence, ts: a.capture_ts, pid: a.producer_pid, pool: a.pool_id, backing: a.backing_id, width: a.pixel_width, height: a.pixel_height, x: a.rect_x, y: a.rect_y, w: a.rect_w, h: a.rect_h });
+      if (regions.length >= 20000)
+        break;
+    }
+    return regions;
+  }
+  function regionsForScreenshot(model, shot, pid, pool, backing, width, height) {
+    if (!shot || ![shot.sourceId, shot.frameSequence, shot.ts, pid, pool, backing, width, height].every(int) || width <= 0 || height <= 0)
+      return [];
+    const same = (s) => s.sourceId === shot.sourceId && s.frameSequence === shot.frameSequence && s.ts === shot.ts;
+    if ((model.screenshots ?? []).filter(same).length !== 1)
+      return [];
+    const rows = (model.screenshotRegions ?? []).filter((r) => same(r) && r.pid === pid && r.pool === pool && r.backing === backing && r.width === width && r.height === height && [r.x, r.y, r.w, r.h].every(int) && r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.w <= width - r.x && r.h <= height - r.y);
+    return rows.filter((r, i) => rows.findIndex((x) => x.x === r.x && x.y === r.y && x.w === r.w && x.h === r.h) === i);
   }
 
   // chromium-tile-trace/scrubbers/lifetime/app.mjs
@@ -285,6 +308,9 @@
   function showImage(g, t) {
     const all = (model.screenshots ?? []).filter((s) => Number.isFinite(s.ts) && s.ts >= g.begin && s.ts <= g.end && typeof s.src === "string" && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s.src));
     $("strip").replaceChildren();
+    $("shotoverlay").replaceChildren();
+    $("shotgeometry").textContent = "";
+    $("shot").onload = null;
     if (!all.length) {
       $("shot").style.display = "none";
       $("shotinfo").textContent = "No screenshots available for this window.";
@@ -294,6 +320,29 @@
     $("shot").src = closest.src;
     $("shot").style.display = "block";
     $("shotinfo").textContent = (closest.frame ? "Frame " + closest.frame + " · " : "") + ((closest.ts - g.begin) / 1000).toFixed(1) + " ms · " + closest.source + " · offset from cursor " + ((closest.ts - t) / 1000).toFixed(1) + " ms";
+    const drawRegions = () => {
+      const img = $("shot"), overlay = $("shotoverlay");
+      overlay.replaceChildren();
+      if (img.getAttribute("src") !== closest.src)
+        return;
+      if (selected === null) {
+        $("shotgeometry").textContent = "Select a backing to check for exact screenshot-pixel geometry.";
+        return;
+      }
+      const regions = regionsForScreenshot(model, closest, g.pid, g.pool, selected, img.naturalWidth, img.naturalHeight);
+      $("shotgeometry").textContent = regions.length ? regions.length + " recorded screenshot-pixel regions for backing #" + selected : "No exact screenshot-coordinate witness for backing #" + selected + "; no overlay inferred.";
+      for (const r of regions) {
+        const box = el(overlay, "div");
+        box.className = "shot-region";
+        box.style.left = 100 * r.x / r.width + "%";
+        box.style.top = 100 * r.y / r.height + "%";
+        box.style.width = 100 * r.w / r.width + "%";
+        box.style.height = 100 * r.h / r.height + "%";
+      }
+    };
+    $("shot").onload = drawRegions;
+    if ($("shot").complete)
+      drawRegions();
     for (const s of all) {
       const b = el($("strip"), "button");
       b.className = "thumb";

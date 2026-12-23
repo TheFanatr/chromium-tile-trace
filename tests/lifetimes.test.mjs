@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lifetimes,needEvidence} from '../scrubbers/lifetime/lifetimes.mjs';
+import {lifetimes,needEvidence,regionsForScreenshot} from '../scrubbers/lifetime/lifetimes.mjs';
 import {project} from '../scrubbers/paired/project-pair.mjs';
 const E=(name,t,id,a={},pid=10,pool=-5)=>({name:'TileLedger.'+name,pid,ts:t,args:{pool_id:pool,sample_id:id,...a}});
 function sample(t,id,backings,pid=10,pool=-5){
@@ -43,4 +43,16 @@ test('demand stays producer-level; drops stay exact pool/backing observations',(
  assert.equal(g.needEvents[0].backing,undefined);
  assert.equal(g.needEvents[1].pool,undefined);
  assert.equal(g.needEvents[2].backing,7);assert.equal(g.needEvents[2].pool,-5);
+});
+
+test('screenshot geometry is explicit pixel evidence, never inferred from nearest time or a layer rectangle',()=>{
+ const S={name:'Screenshot',pid:1,ts:10000,args:{snapshot:'iVBORw0KGgo=',source_id:7,frame_sequence:9}};
+ const geometry={name:'TileLedger.ScreenshotRegion',pid:1,ts:10100,args:{capture_source_id:7,capture_frame_sequence:9,capture_ts:10000,producer_pid:10,pool_id:-5,backing_id:7,pixel_width:100,pixel_height:80,rect_x:5,rect_y:6,rect_w:20,rect_h:15,coordinate_space:'screenshot-pixels'}};
+ const events=[...sample(0,1,[[7,'in-use',4]]),S,geometry,{...geometry,args:{...geometry.args,coordinate_space:'layer'}},{...geometry,args:{...geometry.args,rect_x:95}}];
+ const m=lifetimes(events),shot=m.screenshots[0];assert.equal(m.screenshotRegions.length,1);
+ assert.equal(regionsForScreenshot(m,shot,10,-5,7,100,80).length,1);
+ assert.equal(regionsForScreenshot(m,shot,10,-5,7,200,80).length,0);
+ assert.equal(regionsForScreenshot(m,{...shot,ts:10001},10,-5,7,100,80).length,0);
+ assert.equal(regionsForScreenshot(m,shot,12,-5,7,100,80).length,0);
+ assert.equal(regionsForScreenshot({...m,screenshots:[shot,shot]},shot,10,-5,7,100,80).length,0);
 });

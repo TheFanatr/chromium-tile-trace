@@ -1,0 +1,59 @@
+import { ownerCuts } from '../owner/owner-ledger.mjs';
+const args=e=>e?.args?.data??e?.args??{};
+const int=Number.isSafeInteger;
+const num=x=>typeof x==='number'&&Number.isFinite(x);
+const key=(e,a)=>JSON.stringify([e.pid,a.pool_id,a.sample_id]);
+const laneKey=(pid,pool,backing)=>JSON.stringify([pid,pool,backing]);
+const states=new Set(['in-use','busy','unused']);
+export function lifetimes(input){
+ const events=Array.isArray(input)?input:input?.traceEvents;
+ if(!Array.isArray(events))throw Error('Expected a Chromium trace event array.');
+ const raw=events.filter(e=>e&&typeof e.name==='string'&&num(e.ts)&&int(e.pid));
+ const cuts=new Map(ownerCuts(raw).map(c=>[c.key,c]));
+ const samples=new Map(), lifecycle=new Map(), markers=[], screenshots=[];
+ for(const e of raw){
+  const a=args(e);
+  if(e.name==='Screenshot'&&typeof a.snapshot==='string'&&a.snapshot.length<=4000000&&/^[A-Za-z0-9+/=]+$/.test(a.snapshot)&&screenshots.length<200){const mime=a.snapshot.startsWith('iVBOR')?'image/png':a.snapshot.startsWith('/9j/')?'image/jpeg':null;if(mime)screenshots.push({ts:e.ts,source:'Opt-in trace screenshot event timestamp; expected display time is an estimate, not a backing join',expectedDisplayTime:num(a.expected_display_time)?a.expected_display_time:null,frameSequence:int(a.frame_sequence)?a.frame_sequence:null,src:'data:'+mime+';base64,'+a.snapshot})};
+  if(e.name==='TimeStamp'&&/^fixture-frame:\d+$/.test(a.message??''))markers.push({pid:e.pid,ts:e.ts,frame:Number(a.message.split(':')[1])});
+  if(e.name==='TileLedger.Sample'&&int(a.pool_id)&&int(a.sample_id)){
+   const k=key(e,a);if(!samples.has(k))samples.set(k,{k,pid:e.pid,pool:a.pool_id,ts:e.ts,id:a.sample_id,hard:num(a.hard_bytes)?a.hard_bytes:null,soft:num(a.soft_bytes)?a.soft_bytes:null,charged:a.charged_bytes,exact:cuts.get(k)?.exact===true,rows:new Map()});
+  }
+  if(['TileLedger.Release','TileLedger.Return','TileLedger.Destroy'].includes(e.name)&&int(a.pool_id)&&int(a.backing_id)){
+   const k=laneKey(e.pid,a.pool_id,a.backing_id);if(!lifecycle.has(k))lifecycle.set(k,[]);
+   lifecycle.get(k).push({ts:e.ts,type:e.name.split('.')[1],resource:int(a.resource_id)?a.resource_id:null,bytes:num(a.bytes)?a.bytes:null});
+  }
+ }
+ for(const e of raw)if(e.name==='TileLedger.Resource'){
+  const a=args(e),s=samples.get(key(e,a));if(!s||!int(a.backing_id)||!int(a.bytes)||a.bytes<0||!states.has(a.state))continue;
+  if(!s.rows.has(a.backing_id))s.rows.set(a.backing_id,{id:a.backing_id,bytes:a.bytes,state:a.state,resource:int(a.resource_id)?a.resource_id:null,content:int(a.content_id)?a.content_id:null});
+ }
+ const groups=new Map();for(const s of samples.values()){
+  const k=JSON.stringify([s.pid,s.pool]);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s);
+ }
+ const out=[];
+ for(const [g,seq] of groups){
+  seq.sort((a,b)=>a.ts-b.ts||a.id-b.id);const [pid,pool]=JSON.parse(g),lanes=new Map();let last=null;
+  const get=r=>{if(!lanes.has(r.id))lanes.set(r.id,{id:r.id,first:null,last:null,maxBytes:0,segments:[],events:(lifecycle.get(laneKey(pid,pool,r.id))??[]).sort((a,b)=>a.ts-b.ts)});return lanes.get(r.id)};
+  for(const s of seq){
+   if(!s.exact){last=null;continue}
+   for(const r of s.rows.values()){
+    const l=get(r);l.first=l.first===null?s.ts:Math.min(l.first,s.ts);l.last=s.ts;l.maxBytes=Math.max(l.maxBytes,r.bytes);
+    const before=last?.rows.get(r.id);
+    const gap=before&&l.events.some(e=>e.type==='Destroy'&&e.ts>last.ts&&e.ts<=s.ts);
+    // Two consecutive exact samples support an observed census span only. A
+    // missing/invalid sample or Destroy breaks continuity; resource/content
+    // changes remain visible in the row title and split state segments.
+    if(before&&!gap&&s.ts-last.ts<=250000&&before.bytes===r.bytes){
+     const previous=l.segments.at(-1);
+     const segment={from:last.ts,to:s.ts,state:before.state,bytes:before.bytes,resource:before.resource,content:before.content,observed:true};
+     if(previous&&previous.to===segment.from&&previous.state===segment.state&&previous.bytes===segment.bytes&&previous.resource===segment.resource&&previous.content===segment.content)previous.to=segment.to;
+     else l.segments.push(segment);
+    }else l.segments.push({from:s.ts,to:s.ts,state:r.state,bytes:r.bytes,resource:r.resource,content:r.content,observed:true});
+   }
+   last=s;
+  }
+  const begin=seq[0].ts,end=seq.at(-1).ts;
+  out.push({pid,pool,begin,end,samples:seq.map(({ts,id,exact,charged,hard,soft})=>({ts,id,exact,charged,hard,soft})),lanes:[...lanes.values()].sort((a,b)=>a.first-b.first||a.id-b.id),markers:markers.filter(m=>m.pid===pid&&m.ts>=begin&&m.ts<=end)});
+ }
+ return {schema:1,groups:out,screenshots:screenshots.sort((a,b)=>a.ts-b.ts)};
+}

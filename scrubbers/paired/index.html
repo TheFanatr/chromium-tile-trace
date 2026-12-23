@@ -234,9 +234,9 @@ function validate(m){
  if(m?.schema!==1||!Array.isArray(m.data)||m.data.length!==2)throw Error('Expected a version 1 projection with two runs.');
  for(const a of m.data){
   if(!finite(a.cap)||a.cap<=0||a.cap>1048576||!Array.isArray(a.rows)||a.rows.length>100000||!Array.isArray(a.pools)||a.pools.length>1000||!Array.isArray(a.draw)||a.draw.length>10000)throw Error('Invalid projection dimensions.');
-  for(const p of a.pools)if(!Array.isArray(p)||p.length!==2||!size(p[0])||!size(p[1]))throw Error('Invalid pool.');
+  for(const p of a.pools)if(!Array.isArray(p)||p.length!==2||!Number.isSafeInteger(p[0])||!size(p[1]))throw Error('Invalid pool.');
   for(const x of a.rows){
-   if(!finite(x.ms)||Math.abs(x.ms)>2000||!size(x.id)||!size(x.pool)||!size(x.charged)||!size(x.intersects)||!cfg.every(([k])=>size(x.bytes?.[k]))||cfg.filter(([k])=>k!=='unused').reduce((s,[k])=>s+x.bytes[k],0)!==x.charged)throw Error('Invalid or unreconciled backing cut.');
+   if(!finite(x.ms)||Math.abs(x.ms)>2000||!size(x.id)||!Number.isSafeInteger(x.pool)||!size(x.charged)||!size(x.intersects)||!cfg.every(([k])=>size(x.bytes?.[k]))||cfg.filter(([k])=>k!=='unused').reduce((s,[k])=>s+x.bytes[k],0)!==x.charged)throw Error('Invalid or unreconciled backing cut.');
    const d=x.busyDetail;if(d&&(!size(d.count)||!size(d.omitted)||!Array.isArray(d.rows)||d.rows.length>32||d.rows.some(r=>!size(r.id)||!size(r.resource)||!size(r.bytes)||![r.releaseMs,r.returnMs].every(t=>t===null||finite(t)))))throw Error('Invalid lifecycle detail.');
   }
   for(const q of a.draw)if(!Array.isArray(q.scope)||q.scope.length!==4||!q.scope.every(v=>v===null||typeof v==='number'||typeof v==='string'&&v.length<=100)||!size(q.count))throw Error('Invalid draw count.');

@@ -35,6 +35,13 @@ bun scrubbers/paired/project-pair.mjs low.json.gz 64 10 1500000 high.json.gz 512
 
 The budgets, PIDs, and timestamps above are illustrative. Set them to the values from your own trace. Each plot shows exact cuts in a ±2-second window, and separately reports Viz quad counts near the explicit marker and bounded release/return evidence for same-pool busy backings. Marker times do not prove exact presentation timing. No data leaves the machine.
 
+### Lifetime waterfall and screenshots
+
+Open the bundled `scrubbers/lifetime/index.html` directly. Load a local trace JSON/JSON.GZ or a locally exported lifetime projection (`bun scrubbers/lifetime/project.mjs capture.json.gz lifetime.json`). Choose the producer pool, time-window size, and backing identifier; scrub the cursor or click an available screenshot. The waterfall uses one row per producer/pool/backing ID, spans only consecutive exact census cuts, splits on invalid or missing cuts, destruction, and gaps larger than 250 ms, and colors observed states separately. First/last seen are observations, not invented allocation/deallocation times; release, return and destroy are explicit event markers. Hard/soft budgets and the charged-backing curve use the selected pool.
+
+For a **new, explicitly authorized local Chromium trace**, turn on the stock Chromium DevTools Performance screenshot option, or include `disabled-by-default-devtools.screenshot` when recording the target tab via the existing DevTools tracing flow. The pinned Chromium implementation in `content/browser/devtools/protocol/tracing_handler.cc` starts its bounded DevTools video consumer only when that category is enabled and emits `Screenshot` events with snapshot, frame sequence, source ID and expected display time. The viewer uses the recorded screenshot-event timestamp; expected display time is an estimate, not proof of actual presentation. Keep screenshots off by default when tracing private pages; recorded images can contain visible personal data. The viewer never starts screen capture, contacts a target, uploads images or enables remote access. It only reads the trace you explicitly open. Old captures without Screenshot events can be paired locally with saved fixture PNGs using an explicit frame marker, labeled approximate.
+
+Rebuild the standalone lifetime HTML using `bun scrubbers/lifetime/bundle.mjs`. A private, previously generated local projection can also be bundled with `bun scrubbers/lifetime/bundle.mjs local-projection.json local-preview.html`; do not commit the resulting private HTML. The public checked-in bundle uses generated demo data only.
 ### Interpretation
 
 - A draw quad is not a backing texture; a visible rectangle intersection does not prove a resource was drawn.
@@ -46,11 +53,11 @@ The budgets, PIDs, and timestamps above are illustrative. Set them to the values
 ## Tests
 
 ```sh
-bun test tests/paired.test.mjs scrubbers/owner/owner-ledger.test.mjs
+bun test tests/paired.test.mjs tests/lifetimes.test.mjs scrubbers/owner/owner-ledger.test.mjs
 bun fixtures/generate-pair.mjs
 ```
 
-The project has no package-install step. The four tests exercise generated ownership, duplicate/conflicting evidence, paired projection, local DOM interaction and script syntax. The paired viewer's example is generated; raw captures, screenshots, profiles and build artifacts are excluded. The viewer checks are generated DOM tests, not a newly observed native Chromium run.
+The project has no package-install step. The seven tests exercise generated ownership, duplicate/conflicting evidence, paired projection, local DOM interaction and script syntax. The paired viewer's example is generated; raw captures, screenshots, profiles and build artifacts are excluded. Viewer checks include generated DOM tests. A local replay of the retained synthetic 64 MiB trace also passed a native WebView2 wide/narrow visual pass; no new instrumented Chromium capture or full combined Chromium build is claimed.
 
 ## License and publication
 

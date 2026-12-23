@@ -26,3 +26,7 @@ results/
 out/
 node_modules/
 pair.json
+local-projection.json
+local-preview.html
+lifetime.json
+old-trace.html

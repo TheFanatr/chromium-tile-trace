@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {lifetimes} from '../scrubbers/lifetime/lifetimes.mjs';
+import {project} from '../scrubbers/paired/project-pair.mjs';
+const E=(name,t,id,a={},pid=10,pool=-5)=>({name:'TileLedger.'+name,pid,ts:t,args:{pool_id:pool,sample_id:id,...a}});
+function sample(t,id,backings,pid=10,pool=-5){
+ const rows=backings.map(([backing_id,state,bytes])=>E('Resource',t,id,{backing_id,state,bytes,resource_id:backing_id+100,content_id:42},pid,pool));
+ return [E('Sample',t,id,{charged_bytes:rows.filter(x=>x.args.state!=='unused').reduce((n,x)=>n+x.args.bytes,0),in_use_count:rows.filter(x=>x.args.state==='in-use').length,busy_count:rows.filter(x=>x.args.state==='busy').length,unused_count:rows.filter(x=>x.args.state==='unused').length,hard_bytes:100,soft_bytes:80},pid,pool),...rows]
+}
+test('stable signed pool IDs, same backing spans, state changes and known destruction',()=>{
+ const events=[...sample(0,1,[[7,'in-use',4]]),...sample(100000,2,[[7,'in-use',4]]),...sample(200000,3,[[7,'busy',4]]),
+ E('Release',150000,0,{backing_id:7,resource_id:107,bytes:4}),E('Destroy',250000,0,{backing_id:7,resource_id:107,bytes:4}),
+ ...sample(300000,4,[[7,'busy',4]]),...sample(400000,5,[[7,'busy',4]]),...sample(400000,1,[[7,'in-use',8]],12,-5)];
+ const m=lifetimes(events),g=m.groups.find(g=>g.pid===10);
+ assert.equal(g.pool,-5);assert.equal(g.lanes.length,1);assert(g.lanes[0].segments.some(s=>s.from===0&&s.to===200000&&s.state==='in-use'));
+ assert(!g.lanes[0].segments.some(s=>s.from<250000&&s.to>250000));assert.equal(g.lanes[0].events.length,2);
+ assert.equal(m.groups.find(g=>g.pid===12).lanes[0].maxBytes,8);
+ assert(project(events,{cap:64,pid:10,anchor:200000}).pools.some(p=>p[0]===-5));
+});
+test('invalid sample, omission and long gap never create a continuous rectangle',()=>{
+ const e=[...sample(0,1,[[3,'in-use',8]]),...sample(100000,2,[[3,'in-use',8]]),E('Sample',150000,3,{charged_bytes:100,in_use_count:1,busy_count:0,unused_count:0}),...sample(200000,4,[[3,'in-use',8]]),...sample(700000,5,[[3,'in-use',8]])];
+ const g=lifetimes(e).groups[0];assert.equal(g.samples.filter(x=>!x.exact).length,1);assert(!g.lanes[0].segments.some(s=>s.from<150000&&s.to>150000));assert(!g.lanes[0].segments.some(s=>s.from===200000&&s.to===700000));
+});
+test('opt-in screenshot event timestamp retained locally; no bogus MIME inferred',()=>{
+ const e=[...sample(0,1,[[1,'in-use',8]]),{name:'Screenshot',pid:1,ts:30000,args:{snapshot:'iVBORw0KGgo=',frame_sequence:9,expected_display_time:123}},{name:'Screenshot',pid:1,ts:30001,args:{snapshot:'not-a-png'}}];
+ const m=lifetimes(e);assert.equal(m.screenshots.length,1);assert.equal(m.screenshots[0].ts,30000);assert.equal(m.screenshots[0].expectedDisplayTime,123);assert.equal(m.screenshots[0].frameSequence,9);assert(m.screenshots[0].source.includes('estimate'));
+});

@@ -6,7 +6,7 @@
 <main><h1>Backing lifetimes</h1><p class="muted">Every row is one backing ID in a specific producer process and pool. Rectangles span consecutive verified census cuts, not inferred allocation events. Missing/invalid cuts, destruction or long gaps break the line. A dot is a single observed census. Pool residence and tile necessity are different. Release means the producer relinquishes a lease; busy means the backing remains charged until the compositor returns it. Neither proves that a tile is still required.</p>
 <div class="controls"><label>Local trace or projection <input id="file" type="file" accept=".json,.gz"></label><button id="demo">Generated example</button><label>Producer pool <select id="pool"></select></label><label>Window <select id="zoom"><option value="2">2 s</option><option value="5" selected>5 s</option><option value="full">Full trace</option></select></label></div><p id="status" role="status" class="muted"></p>
 <div class="controls"><button id="first">Start</button><input id="time" aria-label="Trace time" type="range" min="0" max="1" value="0" step="1"><output id="position"></output><button id="last">End</button></div>
-<div class="split"><section class="panel"><h2>Budget and charged backing</h2><div id="memorybox"><svg id="memory" viewBox="0 0 1000 170" role="img" aria-label="Backing memory and budget over time"></svg></div><div id="metrics" class="muted"></div></section><section class="panel"><h2>Screenshot in this window</h2><div id="shotinfo" class="muted">No screenshot event loaded.</div><div class="shot-frame"><img id="shot" class="shot" style="display:none" alt="Local traced viewport screenshot"><div id="shotoverlay" class="shot-overlay" aria-hidden="true"></div></div><p id="shotgeometry" class="muted"></p><div id="strip" class="strip"></div></section></div>
+<div class="split"><section class="panel"><h2>Budget and charged backing</h2><div id="memorybox"><svg id="memory" viewBox="0 0 1000 170" role="img" aria-label="Backing memory and budget over time"></svg></div><div id="metrics" class="muted"></div></section><section class="panel"><h2>Screenshot in this window</h2><div id="shotinfo" class="muted">No screenshot event loaded.</div><div class="shot-frame"><img id="shot" class="shot" style="display:none" alt="Local traced viewport screenshot"><div id="shotoverlay" class="shot-overlay" aria-hidden="true"></div></div><p id="shotgeometry" class="muted"></p><details class="muted"><summary>Same-census layer geometry (not screenshot pixels)</summary><pre id="layergeometry" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><div id="strip" class="strip"></div></section></div>
 <section class="panel" aria-labelledby="needHeading"><h2 id="needHeading">Tile demand and missing backing</h2>
 <p class="muted">Demand events belong to this producer's trace clock, not to a specific backing or necessarily this pool. Ready drops contain an exact pool/backing ID; readiness is not proof of current necessity. Click a mark to align the screenshot and memory cursor.</p>
 <div class="controls"><label>Jump by event <select id="eventkind"><option value="missing">Proceeded without required tile</option><option value="budget">Needed-now budget failure</option><option value="drop">Ready tile dropped</option><option value="all">Any evidence</option></select></label><button id="eventprev">Previous event</button><button id="eventnext">Next event</button><output id="needcount"></output></div>
@@ -151,6 +151,7 @@
           s.rows.set(a.backing_id, { id: a.backing_id, bytes: a.bytes, state: a.state, resource: int(a.resource_id) ? a.resource_id : null, content: int(a.content_id) ? a.content_id : null });
       }
     const needEvents = needEvidence(raw);
+    const owners = ownerGeometry(raw, samples);
     const groups = new Map;
     for (const s of samples.values()) {
       const k = JSON.stringify([s.pid, s.pool]);
@@ -165,7 +166,7 @@
       let last = null;
       const get = (r) => {
         if (!lanes.has(r.id))
-          lanes.set(r.id, { id: r.id, first: null, last: null, maxBytes: 0, segments: [], events: (lifecycle.get(laneKey(pid, pool, r.id)) ?? []).sort((a, b) => a.ts - b.ts) });
+          lanes.set(r.id, { id: r.id, first: null, last: null, maxBytes: 0, segments: [], events: (lifecycle.get(laneKey(pid, pool, r.id)) ?? []).sort((a, b) => a.ts - b.ts), ownerObservations: owners.get(laneKey(pid, pool, r.id)) ?? [] });
         return lanes.get(r.id);
       };
       for (const s of seq) {
@@ -232,6 +233,49 @@
       return [];
     const rows = (model.screenshotRegions ?? []).filter((r) => same(r) && r.pid === pid && r.pool === pool && r.backing === backing && r.width === width && r.height === height && [r.x, r.y, r.w, r.h].every(int) && r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.w <= width - r.x && r.h <= height - r.y);
     return rows.filter((r, i) => rows.findIndex((x) => x.x === r.x && x.y === r.y && x.w === r.w && x.h === r.h) === i);
+  }
+  function ownerGeometry(raw, samples) {
+    const summaries = new Map, records = new Map, out = new Map;
+    for (const e of raw) {
+      const a = args2(e);
+      if (!int(a.pool_id) || !int(a.sample_id))
+        continue;
+      const k = key2(e, a);
+      if (e.name === "TileLedger.SampleOwners") {
+        const v = summaries.get(k) ?? [];
+        v.push(a);
+        summaries.set(k, v);
+      }
+      if (e.name === "TileLedger.SampleTileOwner" && int(a.backing_id)) {
+        const id = JSON.stringify([k, a.backing_id]), v = records.get(id) ?? [];
+        v.push({ k, a });
+        records.set(id, v);
+      }
+    }
+    for (const v of records.values()) {
+      if (v.length !== 1)
+        continue;
+      const { k, a } = v[0], s = samples.get(k), q = summaries.get(k);
+      if (!s?.exact || q?.length !== 1 || q[0].truncated !== false || s.rows.get(a.backing_id)?.state !== "in-use")
+        continue;
+      if (![a.tile_id, a.layer_id, a.active_epoch, a.rect_x, a.rect_y, a.rect_w, a.rect_h, a.visible_x, a.visible_y, a.visible_w, a.visible_h].every(int) || a.rect_w <= 0 || a.rect_h <= 0 || a.visible_w < 0 || a.visible_h < 0 || typeof a.outside_visible_layer_rect !== "boolean" || !num(a.tile_scale) || a.tile_scale <= 0 || !num(a.active_high_res_scale) || a.active_high_res_scale <= 0)
+        continue;
+      const id = laneKey(s.pid, s.pool, a.backing_id);
+      if (!out.has(id))
+        out.set(id, []);
+      out.get(id).push({ ts: s.ts, sampleId: s.id, tile: a.tile_id, layer: a.layer_id, epoch: a.active_epoch, rect: [a.rect_x, a.rect_y, a.rect_w, a.rect_h], visible: [a.visible_x, a.visible_y, a.visible_w, a.visible_h], scale: a.tile_scale, activeScale: a.active_high_res_scale, outside: a.outside_visible_layer_rect });
+    }
+    for (const rows of out.values())
+      rows.sort((a, b) => a.ts - b.ts || a.sampleId - b.sampleId);
+    return out;
+  }
+  function layerObservationAt(group, backing, ts) {
+    const cut = group?.samples?.filter((s) => s.ts <= ts).at(-1);
+    if (!cut?.exact || ts - cut.ts > 250000)
+      return null;
+    const lane = group.lanes.find((l) => l.id === backing);
+    const rows = (lane?.ownerObservations ?? []).filter((o) => o.sampleId === cut.id && o.ts === cut.ts);
+    return rows.length === 1 ? rows[0] : null;
   }
 
   // chromium-tile-trace/scrubbers/lifetime/app.mjs
@@ -411,6 +455,24 @@
   }
   $("eventprev").onclick = () => stepNeed(-1);
   $("eventnext").onclick = () => stepNeed(1);
+  function showLayerGeometry(g, t) {
+    const target = $("layergeometry");
+    if (selected === null) {
+      target.textContent = "Select a backing to inspect its same-census layer geometry.";
+      return;
+    }
+    const v = layerObservationAt(g, selected, t);
+    if (!v) {
+      target.textContent = "No unique current-census owner geometry for backing #" + selected + ". No layer or screen region inferred.";
+      return;
+    }
+    const rect = (x) => "x " + x[0] + ", y " + x[1] + " · " + x[2] + " × " + x[3];
+    target.textContent = "Backing #" + selected + " · tile " + v.tile + " · layer " + v.layer + " · observed at sample " + v.sampleId + " (" + ((v.ts - g.begin) / 1000).toFixed(1) + ` ms)
+Layer-space tile: ` + rect(v.rect) + `
+Layer-space visible rect: ` + rect(v.visible) + `
+Tile scale ` + v.scale + " / active scale " + v.activeScale + " · " + (v.outside ? "outside visible layer rect" : "intersects visible layer rect; not proof of a draw") + `
+Not screenshot pixels; shown separately from exact captured-frame overlays.`;
+  }
   function draw() {
     const g = model.groups[+$("pool").value];
     if (!g)
@@ -441,6 +503,7 @@
     const sample = g.samples.filter((s) => s.ts <= t).at(-1);
     $("metrics").textContent = sample?.exact ? "Charged " + mm(sample.charged) + " · Hard " + mm(sample.hard) + " · Soft " + mm(sample.soft) + " · headroom " + (Number.isFinite(sample.hard) && Number.isFinite(sample.charged) ? mm(sample.hard - sample.charged) : "unknown") : "No exact current sample";
     showImage(g, t);
+    showLayerGeometry(g, t);
     drawNeed(g, t, left, right, x, cursor);
     const filter = $("search").value.trim(), only = $("liveonly").checked;
     let lanes = g.lanes.filter((l) => String(l.id).includes(filter) && l.last >= left && l.first <= right && (!only || l.segments.some((s) => s.from <= t && s.to >= t)));

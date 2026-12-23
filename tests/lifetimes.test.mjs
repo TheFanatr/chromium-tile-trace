@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lifetimes,needEvidence,regionsForScreenshot} from '../scrubbers/lifetime/lifetimes.mjs';
+import {lifetimes,needEvidence,regionsForScreenshot,layerObservationAt} from '../scrubbers/lifetime/lifetimes.mjs';
 import {project} from '../scrubbers/paired/project-pair.mjs';
 const E=(name,t,id,a={},pid=10,pool=-5)=>({name:'TileLedger.'+name,pid,ts:t,args:{pool_id:pool,sample_id:id,...a}});
 function sample(t,id,backings,pid=10,pool=-5){
@@ -55,4 +55,14 @@ test('screenshot geometry is explicit pixel evidence, never inferred from neares
  assert.equal(regionsForScreenshot(m,{...shot,ts:10001},10,-5,7,100,80).length,0);
  assert.equal(regionsForScreenshot(m,shot,12,-5,7,100,80).length,0);
  assert.equal(regionsForScreenshot({...m,screenshots:[shot,shot]},shot,10,-5,7,100,80).length,0);
+});
+
+test('owner geometry requires one exact untruncated same-cut in-use owner',()=>{
+ const owner=(t,id,a={})=>E('SampleTileOwner',t,id,{backing_id:7,tile_id:20,layer_id:11,active_epoch:2,rect_x:10,rect_y:20,rect_w:32,rect_h:64,visible_x:0,visible_y:0,visible_w:100,visible_h:80,tile_scale:1,active_high_res_scale:1,outside_visible_layer_rect:false,...a});
+ const summary=(t,id,truncated=false)=>E('SampleOwners',t,id,{truncated});
+ const events=[...sample(0,1,[[7,'in-use',4]]),summary(0,1),owner(0,1),
+ ...sample(100000,2,[[7,'in-use',4]]),summary(100000,2),owner(100000,2),owner(100000,2,{tile_id:21}),
+ ...sample(200000,3,[[7,'busy',4]]),summary(200000,3),owner(200000,3),
+ ...sample(300000,4,[[7,'in-use',4]]),summary(300000,4,true),owner(300000,4)];
+ const g=lifetimes(events).groups[0];assert.deepEqual(layerObservationAt(g,7,50000).rect,[10,20,32,64]);assert.equal(layerObservationAt(g,7,100000),null);assert.equal(layerObservationAt(g,7,200000),null);assert.equal(layerObservationAt(g,7,300000),null);
 });

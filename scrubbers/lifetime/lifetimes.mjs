@@ -28,13 +28,14 @@ export function lifetimes(input){
   if(!s.rows.has(a.backing_id))s.rows.set(a.backing_id,{id:a.backing_id,bytes:a.bytes,state:a.state,resource:int(a.resource_id)?a.resource_id:null,content:int(a.content_id)?a.content_id:null});
  }
  const needEvents=needEvidence(raw);
+ const owners=ownerGeometry(raw,samples);
  const groups=new Map();for(const s of samples.values()){
   const k=JSON.stringify([s.pid,s.pool]);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s);
  }
  const out=[];
  for(const [g,seq] of groups){
   seq.sort((a,b)=>a.ts-b.ts||a.id-b.id);const [pid,pool]=JSON.parse(g),lanes=new Map();let last=null;
-  const get=r=>{if(!lanes.has(r.id))lanes.set(r.id,{id:r.id,first:null,last:null,maxBytes:0,segments:[],events:(lifecycle.get(laneKey(pid,pool,r.id))??[]).sort((a,b)=>a.ts-b.ts)});return lanes.get(r.id)};
+  const get=r=>{if(!lanes.has(r.id))lanes.set(r.id,{id:r.id,first:null,last:null,maxBytes:0,segments:[],events:(lifecycle.get(laneKey(pid,pool,r.id))??[]).sort((a,b)=>a.ts-b.ts),ownerObservations:owners.get(laneKey(pid,pool,r.id))??[]});return lanes.get(r.id)};
   for(const s of seq){
    if(!s.exact){last=null;continue}
    for(const r of s.rows.values()){
@@ -92,4 +93,35 @@ export function regionsForScreenshot(model,shot,pid,pool,backing,width,height){
  // Multiple separate visible fragments may be present. Conflicting capture
  // dimensions are not silently reprojected to this bitmap.
  return rows.filter((r,i)=>rows.findIndex(x=>x.x===r.x&&x.y===r.y&&x.w===r.w&&x.h===r.h)===i);
+}
+
+// Layer-space owner geometry only. No projection into screenshot pixels is
+// implied by an active visible rect or a particular backing census sample.
+function ownerGeometry(raw,samples){
+ const summaries=new Map(),records=new Map(),out=new Map();
+ for(const e of raw){
+  const a=args(e);if(!int(a.pool_id)||!int(a.sample_id))continue;
+  const k=key(e,a);
+  if(e.name==='TileLedger.SampleOwners'){const v=summaries.get(k)??[];v.push(a);summaries.set(k,v);}
+  if(e.name==='TileLedger.SampleTileOwner'&&int(a.backing_id)){
+   const id=JSON.stringify([k,a.backing_id]),v=records.get(id)??[];v.push({k,a});records.set(id,v);
+  }
+ }
+ for(const v of records.values()){
+  if(v.length!==1)continue;
+  const {k,a}=v[0],s=samples.get(k),q=summaries.get(k);
+  if(!s?.exact||q?.length!==1||q[0].truncated!==false||s.rows.get(a.backing_id)?.state!=='in-use')continue;
+  if(![a.tile_id,a.layer_id,a.active_epoch,a.rect_x,a.rect_y,a.rect_w,a.rect_h,a.visible_x,a.visible_y,a.visible_w,a.visible_h].every(int)||a.rect_w<=0||a.rect_h<=0||a.visible_w<0||a.visible_h<0||typeof a.outside_visible_layer_rect!=='boolean'||!num(a.tile_scale)||a.tile_scale<=0||!num(a.active_high_res_scale)||a.active_high_res_scale<=0)continue;
+  const id=laneKey(s.pid,s.pool,a.backing_id);if(!out.has(id))out.set(id,[]);
+  out.get(id).push({ts:s.ts,sampleId:s.id,tile:a.tile_id,layer:a.layer_id,epoch:a.active_epoch,rect:[a.rect_x,a.rect_y,a.rect_w,a.rect_h],visible:[a.visible_x,a.visible_y,a.visible_w,a.visible_h],scale:a.tile_scale,activeScale:a.active_high_res_scale,outside:a.outside_visible_layer_rect});
+ }
+ for(const rows of out.values())rows.sort((a,b)=>a.ts-b.ts||a.sampleId-b.sampleId);
+ return out;
+}
+export function layerObservationAt(group,backing,ts){
+ const cut=group?.samples?.filter(s=>s.ts<=ts).at(-1);
+ if(!cut?.exact||ts-cut.ts>250000)return null;
+ const lane=group.lanes.find(l=>l.id===backing);
+ const rows=(lane?.ownerObservations??[]).filter(o=>o.sampleId===cut.id&&o.ts===cut.ts);
+ return rows.length===1?rows[0]:null;
 }

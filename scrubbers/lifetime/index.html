@@ -6,15 +6,15 @@
 <main><h1>Backing lifetimes</h1><p class="muted">Every row is one backing ID in a specific producer process and pool. Rectangles span consecutive verified census cuts, not inferred allocation events. Missing/invalid cuts, destruction or long gaps break the line. A dot is a single observed census. Pool residence and tile necessity are different. Release means the producer relinquishes a lease; busy means the backing remains charged until the compositor returns it. Neither proves that a tile is still required.</p>
 <div class="controls"><label>Local trace or projection <input id="file" type="file" accept=".json,.gz"></label><button id="demo">Generated example</button><label>Producer pool <select id="pool"></select></label><label>Window <select id="zoom"><option value="2">2 s</option><option value="5" selected>5 s</option><option value="full">Full trace</option></select></label></div><p id="status" role="status" class="muted"></p>
 <div class="controls"><button id="first">Start</button><input id="time" aria-label="Trace time" type="range" min="0" max="1" value="0" step="1"><output id="position"></output><button id="last">End</button></div>
-<div class="split"><section class="panel"><h2>Budget and charged backing</h2><div id="memorybox"><svg id="memory" viewBox="0 0 1000 170" role="img" aria-label="Backing memory and budget over time"></svg></div><div id="metrics" class="muted"></div></section><section class="panel"><h2>Screenshot in this window</h2><div id="shotinfo" class="muted">No screenshot event loaded.</div><div class="shot-frame"><img id="shot" class="shot" style="display:none" alt="Local traced viewport screenshot"><div id="shotoverlay" class="shot-overlay" aria-hidden="true"></div></div><p id="shotgeometry" class="muted"></p><p id="shotcontext" class="muted"></p><details class="muted"><summary>Same-census layer geometry (not screenshot pixels)</summary><pre id="layergeometry" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><div id="strip" class="strip"></div></section></div>
+<div class="split"><section class="panel"><h2>Budget and charged backing</h2><div id="memorybox"><svg id="memory" viewBox="0 0 1000 170" role="img" aria-label="Backing memory and budget over time"></svg></div><div id="metrics" class="muted"></div></section><section class="panel"><h2>Recorded screenshot observations</h2><p class="muted">Blue dashed lines mark saved image times. Images are never selected from the future during automatic scrubbing; a held image is not proof the screen stayed unchanged.</p><div id="shotinfo" class="muted">No screenshot event loaded.</div><div class="shot-frame"><img id="shot" class="shot" style="display:none" alt="Local traced viewport screenshot"><div id="shotoverlay" class="shot-overlay" aria-hidden="true"></div></div><p id="shotgeometry" class="muted"></p><p id="shotcontext" class="muted"></p><details class="muted"><summary>Same-census layer geometry (not screenshot pixels)</summary><pre id="layergeometry" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><div id="strip" class="strip"></div></section></div>
 <section class="panel" aria-labelledby="needHeading"><h2 id="needHeading">Tile demand and missing backing</h2>
 <p class="muted">Demand events belong to this producer's trace clock, not to a specific backing or necessarily this pool. Ready drops contain an exact pool/backing ID; readiness is not proof of current necessity. Click a mark to align the screenshot and memory cursor.</p>
 <div class="controls"><label>Jump by event <select id="eventkind"><option value="missing">Proceeded without required tile</option><option value="budget">Needed-now budget failure</option><option value="drop">Ready tile dropped</option><option value="all">Any evidence</option></select></label><button id="eventprev">Previous event</button><button id="eventnext">Next event</button><output id="needcount"></output></div>
 <div class="scroll"><svg id="needtracks" viewBox="0 0 1000 119" role="img" aria-label="Tile demand event timeline"></svg></div>
 <pre id="needdetail" class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere">Select an event. Exact timestamps and tile identity will appear here.</pre></section>
 <section class="panel"><h2>Allocation waterfall</h2><div class="swatches"><span style="--c:#60aee5">In use</span><span style="--c:#ffae58">Awaiting compositor return (busy)</span><span style="--c:#708092">Available in pool</span><span style="--c:#f76e6e">Destroy backing</span><span style="--c:#b4e8af">Compositor return</span><span style="--c:#fdd888">Producer releases lease</span></div>
-<div class="controls"><label>Filter backing ID <input id="search" type="search" placeholder="Backing ID"></label><label><input id="liveonly" type="checkbox"> Observed at cursor</label><output id="count"></output></div>
-<div class="scroll" id="lanebox"><svg id="lanes" role="img" aria-label="Backing identity waterfall"></svg></div><h3>Selected backing</h3><pre id="detail">Select a backing row.</pre></section>
+<div class="controls"><label>Filter backing ID <input id="search" type="search" placeholder="Backing ID"></label><label><input id="liveonly" type="checkbox"> Dim rows not observed at cursor</label><label>Row height <select id="rowscale"><option value="16">Compact</option><option value="21" selected>Normal</option><option value="32">Expanded</option><option value="44">Large</option></select></label><output id="count"></output></div>
+<p class="muted">Backing rows keep their position as the time window pans. Blank space means no verified observation, not a recreated or destroyed allocation.</p><div class="scroll" id="lanebox"><svg id="lanes" role="img" aria-label="Backing identity waterfall"></svg></div><h3>Selected backing</h3><pre id="detail">Select a backing row.</pre></section>
 <p class="muted">Trace screenshot events use their recorded trace timestamp. Saved fixture PNGs use their matching page-frame marker, which is approximate and is not compositor presentation proof. Local only; the viewer makes no network calls.</p></main>
 <script id="preload" type="application/json">null</script><script>(() => {
   // scrubbers/owner/owner-ledger.mjs
@@ -325,6 +325,91 @@
     return { bitmap: [v[0], v[1]], visibleOrigin: [v[2], v[3]], version: [v[4], v[5]], counter: n, sourceSize: source };
   }
 
+  // scrubbers/lifetime/backing-detail.mjs
+  var mib = (n) => Number.isFinite(n) ? (n / 1048576).toFixed(2) + " MiB" : "unknown";
+  function describeBacking(g, id, t, left, right) {
+    if (id === null)
+      return "Select a backing row.";
+    const identity = "Backing " + id + " · producer " + g.pid + ", pool " + g.pool;
+    const lane = g.lanes.find((l) => l.id === id);
+    if (!lane)
+      return identity + `
+No backing census recorded for this selection in the current pool.`;
+    const ms = (n) => ((n - g.begin) / 1000).toFixed(1) + " ms";
+    const observations = lane.segments.filter((s) => s.from <= t && s.to >= t);
+    const state = observations.length ? observations.map((s) => s.state + " · " + mib(s.bytes) + " · resource " + s.resource + " · content " + s.content).join(`
+`) : "No verified observation spanning this cursor; not proof the backing was unallocated.";
+    const events = lane.events.filter((e) => e.ts >= left && e.ts <= right);
+    return identity + " · cursor " + ms(t) + `
+First observed ` + ms(lane.first) + " · last observed " + ms(lane.last) + `
+` + state + `
+Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at " + ms(e.ts)).join(", ") : "none recorded");
+  }
+
+  // scrubbers/lifetime/draw-scheduling.mjs
+  function createFrameQueue(draw, request, cancel) {
+    let pending = null;
+    return {
+      schedule() {
+        if (pending !== null)
+          return;
+        pending = request(() => {
+          pending = null;
+          draw();
+        });
+      },
+      cancel() {
+        if (pending !== null) {
+          cancel(pending);
+          pending = null;
+        }
+      }
+    };
+  }
+  function createScreenshotIndex(model) {
+    const cache = new WeakMap;
+    return { get(group) {
+      if (!cache.has(group))
+        cache.set(group, (model.screenshots ?? []).filter((s) => Number.isFinite(s.ts) && s.ts >= group.begin && s.ts <= group.end && typeof s.src === "string" && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s.src)));
+      return cache.get(group);
+    } };
+  }
+
+  // scrubbers/lifetime/vertical-viewport.mjs
+  var stableRows = (group, filter = "") => group.lanes.filter((l) => String(l.id).includes(filter));
+  var observedAt = (lane, t) => lane.segments.some((s) => s.from <= t && s.to >= t);
+  function rowHeight(value) {
+    const n = Number(value);
+    return [16, 21, 32, 44].includes(n) ? n : 21;
+  }
+  function scaledScroll(top, oldHeight, newHeight, svgCssWidth) {
+    if (!Number.isFinite(top) || top < 0)
+      return 0;
+    if (oldHeight === newHeight || !Number.isFinite(svgCssWidth) || svgCssWidth <= 0)
+      return top;
+    const header = 32 * svgCssWidth / 1000;
+    return top <= header ? top : header + (top - header) * newHeight / oldHeight;
+  }
+
+  // scrubbers/lifetime/screenshot-clock.mjs
+  function selectScreenshot(shots, t, explicit = null) {
+    if (explicit && shots.includes(explicit))
+      return { kind: "explicit", shot: explicit };
+    if (!Number.isFinite(t))
+      return { kind: "missing", shot: null };
+    let latest = -Infinity, matching = [];
+    for (const s of shots) {
+      if (!Number.isFinite(s.ts) || s.ts > t)
+        continue;
+      if (s.ts > latest) {
+        latest = s.ts;
+        matching = [s];
+      } else if (s.ts === latest)
+        matching.push(s);
+    }
+    return matching.length === 1 ? { kind: "observed", shot: matching[0] } : matching.length > 1 ? { kind: "ambiguous", shot: null } : { kind: "missing", shot: null };
+  }
+
   // scrubbers/lifetime/app.mjs
   var $ = (id) => document.getElementById(id);
   var ns = "http://www.w3.org/2000/svg";
@@ -351,6 +436,10 @@
   var selected = null;
   var shotPick = null;
   var needPick = null;
+  var screenshotIndex = null;
+  var stripShots = null;
+  var stripButtons = [];
+  var priorRowHeight = 21;
   function demo() {
     const p = 1, k = -7;
     const E = (name, t, id, rest) => ({ name: "TileLedger." + name, pid: p, ts: t, args: { pool_id: k, sample_id: id, ...rest } });
@@ -372,6 +461,9 @@
   }
   function mount(m) {
     model = valid(m);
+    screenshotIndex = createScreenshotIndex(model);
+    stripShots = null;
+    stripButtons = [];
     $("pool").replaceChildren();
     let best = 0;
     model.groups.forEach((g, i) => {
@@ -397,21 +489,42 @@
     draw();
   }
   function showImage(g, t) {
-    const all = (model.screenshots ?? []).filter((s) => Number.isFinite(s.ts) && s.ts >= g.begin && s.ts <= g.end && typeof s.src === "string" && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s.src));
-    $("strip").replaceChildren();
+    const all = screenshotIndex.get(g);
+    if (stripShots !== all) {
+      $("strip").replaceChildren();
+      stripShots = all;
+      stripButtons = [];
+      for (const s of all) {
+        const b = el($("strip"), "button");
+        b.className = "thumb";
+        const pic = el(b, "img");
+        pic.src = s.src;
+        pic.alt = s.frame ? "Frame " + s.frame : "Trace screenshot";
+        el(b, "span", s.frame ? "Frame " + s.frame : ((s.ts - g.begin) / 1000).toFixed(0) + " ms");
+        b.onclick = () => {
+          shotPick = s;
+          $("time").value = Math.max(0, Math.ceil((s.ts - g.begin) / 1000));
+          draw();
+        };
+        stripButtons.push(b);
+      }
+    }
     $("shotoverlay").replaceChildren();
     $("shotgeometry").textContent = "";
     $("shotcontext").textContent = "";
     $("shot").onload = null;
-    if (!all.length) {
+    const picked = selectScreenshot(all, t, shotPick), closest = picked.shot;
+    stripButtons.forEach((b, i) => b.setAttribute("aria-pressed", String(all[i] === closest)));
+    if (!closest) {
       $("shot").style.display = "none";
-      $("shotinfo").textContent = "No screenshots available for this window.";
+      $("shot").removeAttribute("src");
+      $("shotinfo").textContent = picked.kind === "ambiguous" ? "Multiple saved images at the same observed timestamp. Choose one from the strip." : all.length ? "No image observed at or before this cursor. Choose a recorded image from the strip." : "No screenshots recorded for this pool window.";
       return;
     }
-    const closest = shotPick && all.includes(shotPick) ? shotPick : all.reduce((a, b) => Math.abs(a.ts - t) <= Math.abs(b.ts - t) ? a : b);
-    $("shot").src = closest.src;
+    if ($("shot").getAttribute("src") !== closest.src)
+      $("shot").src = closest.src;
     $("shot").style.display = "block";
-    $("shotinfo").textContent = (closest.frame ? "Frame " + closest.frame + " · " : "") + ((closest.ts - g.begin) / 1000).toFixed(1) + " ms · " + closest.source + " · offset from cursor " + ((closest.ts - t) / 1000).toFixed(1) + " ms";
+    $("shotinfo").textContent = (picked.kind === "explicit" ? "Selected recorded image · " : "Last recorded image at or before cursor · ") + (Number.isFinite(closest.frame) ? "Frame " + closest.frame + " · " : "") + ((closest.ts - g.begin) / 1000).toFixed(3) + " ms · " + closest.source + " · image offset from cursor " + ((closest.ts - t) / 1000).toFixed(3) + " ms · Screen state between observations is unknown.";
     const drawRegions = () => {
       const img = $("shot"), overlay = $("shotoverlay");
       overlay.replaceChildren();
@@ -451,20 +564,6 @@
     $("shot").onload = drawRegions;
     if ($("shot").complete)
       drawRegions();
-    for (const s of all) {
-      const b = el($("strip"), "button");
-      b.className = "thumb";
-      b.setAttribute("aria-pressed", String(s === closest));
-      const pic = el(b, "img");
-      pic.src = s.src;
-      pic.alt = s.frame ? "Frame " + s.frame : "Trace screenshot";
-      el(b, "span", s.frame ? "Frame " + s.frame : ((s.ts - g.begin) / 1000).toFixed(0) + " ms");
-      b.onclick = () => {
-        shotPick = s;
-        $("time").value = Math.max(0, Math.round((s.ts - g.begin) / 1000));
-        draw();
-      };
-    }
   }
   var needTypes = [["missing", "Required tile missing", "#ff5d96"], ["budget", "Required now: budget blocked", "#f0dd77"], ["drop", "Ready tile dropped", "#b9a5ff"]];
   var needEvents = (g) => (g.needEvents ?? []).filter((e) => Number.isFinite(e.ts) && e.pid === g.pid && needTypes.some((x) => x[0] === e.kind) && (e.kind !== "drop" || e.pool === g.pool));
@@ -542,7 +641,18 @@ Layer-space visible rect: ` + rect(v.visible) + `
 Tile scale ` + v.scale + " / active scale " + v.activeScale + " · " + (v.outside ? "outside visible layer rect" : "intersects visible layer rect; not proof of a draw") + `
 Not screenshot pixels; shown separately from exact captured-frame overlays.`;
   }
+  function drawScreenshotMarks(svg, g, left, right, x, y1, y2) {
+    for (const shot of screenshotIndex.get(g)) {
+      if (shot.ts < left || shot.ts > right)
+        continue;
+      const at = x(shot.ts);
+      const line = sv(svg, "line", { x1: at, x2: at, y1, y2, stroke: "#5ee7ff", "stroke-width": 1.5, "stroke-dasharray": "4 3", "pointer-events": "none" });
+      sv(line, "title", {}, "Recorded screenshot observation " + (shot.frame ?? "") + " · " + ((shot.ts - g.begin) / 1000).toFixed(3) + " ms");
+      sv(svg, "circle", { cx: at, cy: y1 + 3, r: 3, fill: "#5ee7ff", "pointer-events": "none" });
+    }
+  }
   function draw() {
+    cursorQueue.cancel();
     const g = model.groups[+$("pool").value];
     if (!g)
       return;
@@ -563,6 +673,7 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
         if (v[i].ts - v[i - 1].ts <= 250000)
           sv(mem, "line", { x1: x(v[i - 1].ts), y1: y(v[i - 1][k]), x2: x(v[i].ts), y2: y(v[i][k]), stroke: c, "stroke-width": k === "charged" ? 2 : 1.5 });
     }
+    drawScreenshotMarks(mem, g, left, right, x, 10, 149);
     sv(mem, "line", { x1: cursor, x2: cursor, y1: 10, y2: 149, stroke: "#fff" });
     for (const [i, n] of [0, 1, 2, 3, 4].entries()) {
       const ts = left + (right - left) * i / 4;
@@ -574,13 +685,17 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
     showImage(g, t);
     showLayerGeometry(g, t);
     drawNeed(g, t, left, right, x, cursor);
-    const filter = $("search").value.trim(), only = $("liveonly").checked;
-    let lanes = g.lanes.filter((l) => String(l.id).includes(filter) && l.last >= left && l.first <= right && (!only || l.segments.some((s) => s.from <= t && s.to >= t)));
-    $("count").textContent = lanes.length + " of " + g.lanes.length + " backings";
-    const svg = $("lanes");
+    const filter = $("search").value.trim(), dim = $("liveonly").checked, lanes = stableRows(g, filter), rh = rowHeight($("rowscale").value);
+    const observed = lanes.reduce((n, l) => n + (observedAt(l, t) ? 1 : 0), 0);
+    $("count").textContent = lanes.length + " of " + g.lanes.length + " stable rows · " + observed + " observed at cursor";
+    const svg = $("lanes"), box = $("lanebox"), { scrollTop: beforeTop, scrollLeft: beforeLeft } = box, width = svg.getBoundingClientRect().width;
+    const targetTop = scaledScroll(beforeTop, priorRowHeight, rh, width);
+    priorRowHeight = rh;
+    const active = document.activeElement;
+    const focused = active?.ownerSVGElement === svg ? active.getAttribute("data-backing-id") : null;
     svg.replaceChildren();
-    svg.setAttribute("viewBox", "0 0 1000 " + Math.max(50, 32 + lanes.length * 21));
-    const height = 32 + lanes.length * 21;
+    const height = Math.max(50, 32 + lanes.length * rh);
+    svg.setAttribute("viewBox", "0 0 1000 " + height);
     for (let i = 0;i <= 4; i++) {
       const ts = left + (right - left) * i / 4;
       sv(svg, "line", { x1: x(ts), x2: x(ts), y1: 22, y2: height, stroke: "#354553" });
@@ -591,18 +706,15 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
       sv(svg, "text", { x: x(m.ts), y: 29, class: "tick" }, "F" + m.frame);
     }
     lanes.forEach((l, i) => {
-      const y = 34 + 21 * i;
+      const y = 32 + rh * i;
+      const row = sv(svg, "g", { opacity: dim && !observedAt(l, t) && selected !== l.id ? 0.32 : 1 });
       if (i % 2 || selected === l.id)
-        sv(svg, "rect", { x: 0, y, width: 1000, height: 21, fill: selected === l.id ? "#263849" : "#141e28" });
-      const label = sv(svg, "text", { x: 7, y: y + 13, class: "rowlabel", tabindex: 0, role: "button", "aria-label": "Backing " + l.id }, "#" + l.id + " · " + mm(l.maxBytes));
+        sv(row, "rect", { x: 0, y, width: 1000, height: rh, fill: selected === l.id ? "#263849" : "#141e28" });
+      const label = sv(row, "text", { x: 7, y: y + rh / 2 + 4, class: "rowlabel", tabindex: 0, role: "button", "aria-label": "Backing " + l.id, "aria-pressed": String(selected === l.id), "data-backing-id": l.id }, "#" + l.id + " · " + mm(l.maxBytes));
       const pick = () => {
         needPick = null;
         selected = l.id;
         draw();
-        $("detail").textContent = "Backing " + l.id + " · first observed " + ((l.first - g.begin) / 1000).toFixed(1) + " ms · last observed " + ((l.last - g.begin) / 1000).toFixed(1) + ` ms
-` + l.segments.filter((s) => s.from <= t && s.to >= t).map((s) => s.state + " · " + mm(s.bytes) + " · resource " + s.resource + " · content " + s.content).join(`
-`) + `
-Lifecycle events in window: ` + l.events.filter((e) => e.ts >= left && e.ts <= right).map((e) => e.type + " at " + ((e.ts - g.begin) / 1000).toFixed(1) + " ms").join(", ");
       };
       label.onclick = pick;
       label.onkeydown = (e) => {
@@ -615,25 +727,32 @@ Lifecycle events in window: ` + l.events.filter((e) => e.ts >= left && e.ts <= r
         if (s.to < left || s.from > right)
           continue;
         const a = x(Math.max(s.from, left)), b = x(Math.min(s.to, right));
-        const bar = sv(svg, "rect", { x: a, y: y + 4, width: Math.max(1.5, b - a), height: 13, rx: 1, fill: color[s.state] ?? "#9b89b2" });
+        const bar = sv(row, "rect", { x: a, y: y + rh * 0.19, width: Math.max(1.5, b - a), height: rh * 0.62, rx: 1, fill: color[s.state] ?? "#9b89b2" });
         sv(bar, "title", {}, "Backing " + l.id + " · " + s.state + " · " + mm(s.bytes) + " · resource " + s.resource + " · content " + s.content);
         bar.onclick = pick;
       }
       for (const e of l.events) {
         if (e.ts < left || e.ts > right)
           continue;
-        const mark = sv(svg, "line", { x1: x(e.ts), x2: x(e.ts), y1: y + 2, y2: y + 19, stroke: e.type === "Destroy" ? "#f76e6e" : e.type === "Return" ? "#b4e8af" : "#fdd888", "stroke-width": 2 });
+        const mark = sv(row, "line", { x1: x(e.ts), x2: x(e.ts), y1: y + rh * 0.1, y2: y + rh * 0.9, stroke: e.type === "Destroy" ? "#f76e6e" : e.type === "Return" ? "#b4e8af" : "#fdd888", "stroke-width": 2 });
         sv(mark, "title", {}, e.type + " · resource " + e.resource);
         mark.onclick = pick;
       }
     });
+    drawScreenshotMarks(svg, g, left, right, x, 23, height);
     sv(svg, "line", { x1: cursor, x2: cursor, y1: 23, y2: height, stroke: "#fff", "stroke-width": 1, "pointer-events": "none" });
+    $("detail").textContent = describeBacking(g, selected, t, left, right);
+    box.scrollTop = targetTop;
+    box.scrollLeft = beforeLeft;
+    if (focused !== null)
+      [...svg.querySelectorAll("[data-backing-id]")].find((e) => e.getAttribute("data-backing-id") === focused)?.focus({ preventScroll: true });
   }
+  var cursorQueue = createFrameQueue(draw, (cb) => requestAnimationFrame(cb), (id) => cancelAnimationFrame(id));
   $("pool").onchange = selectGroup;
   $("time").oninput = () => {
     shotPick = null;
     needPick = null;
-    draw();
+    cursorQueue.schedule();
   };
   $("zoom").onchange = draw;
   $("search").oninput = () => {
@@ -642,6 +761,7 @@ Lifecycle events in window: ` + l.events.filter((e) => e.ts >= left && e.ts <= r
     draw();
   };
   $("liveonly").onchange = draw;
+  $("rowscale").onchange = draw;
   $("first").onclick = () => {
     $("time").value = 0;
     shotPick = null;

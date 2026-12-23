@@ -17,7 +17,7 @@
 <div class="scroll" id="lanebox"><svg id="lanes" role="img" aria-label="Backing identity waterfall"></svg></div><h3>Selected backing</h3><pre id="detail">Select a backing row.</pre></section>
 <p class="muted">Trace screenshot events use their recorded trace timestamp. Saved fixture PNGs use their matching page-frame marker, which is approximate and is not compositor presentation proof. Local only; the viewer makes no network calls.</p></main>
 <script id="preload" type="application/json">null</script><script>(() => {
-  // chromium-tile-trace/scrubbers/owner/owner-ledger.mjs
+  // scrubbers/owner/owner-ledger.mjs
   var args = (e) => e.args?.data ?? e.args ?? {};
   var key = (e, a) => JSON.stringify([e.pid, a.pool_id, a.sample_id]);
   var categories = ["differentScale", "currentOutside", "currentVisible", "unknown", "releasedBusy", "unused"];
@@ -107,7 +107,7 @@
     }).sort((x, y) => x.ts - y.ts);
   }
 
-  // chromium-tile-trace/scrubbers/lifetime/lifetimes.mjs
+  // scrubbers/lifetime/lifetimes.mjs
   var args2 = (e) => e?.args?.data ?? e?.args ?? {};
   var int = Number.isSafeInteger;
   var num = (x) => typeof x === "number" && Number.isFinite(x);
@@ -207,9 +207,16 @@
         continue;
       if (kind === "drop" && (!int(a.pool_id) || !int(a.backing_id)))
         continue;
-      out.push({ ts: e.ts, pid: e.pid, kind, tile: int(a.tile_id) ? a.tile_id : null, layer: int(a.layer_id) ? a.layer_id : null, revision: int(a.content_revision ?? a.tree_revision) ? a.content_revision ?? a.tree_revision : null, ...kind === "drop" ? { pool: a.pool_id, backing: a.backing_id } : {} });
+      const layerRect = demandLayerRect(a);
+      out.push({ ts: e.ts, pid: e.pid, kind, layerRect, tile: int(a.tile_id) ? a.tile_id : null, layer: int(a.layer_id) ? a.layer_id : null, revision: int(a.content_revision ?? a.tree_revision) ? a.content_revision ?? a.tree_revision : null, ...kind === "drop" ? { pool: a.pool_id, backing: a.backing_id } : {} });
     }
     return out.sort((a, b) => a.ts - b.ts);
+  }
+  function demandLayerRect(a) {
+    const r = [a.demand_rect_x, a.demand_rect_y, a.demand_rect_w, a.demand_rect_h];
+    if (a.demand_coordinate_space !== "layer" || !r.every(int) || r[2] <= 0 || r[3] <= 0 || !int(r[0] + r[2]) || !int(r[1] + r[3]))
+      return null;
+    return r;
   }
   function screenGeometry(events) {
     const regions = [];
@@ -286,7 +293,7 @@
     return { bitmap: [v[0], v[1]], visibleOrigin: [v[2], v[3]], version: [v[4], v[5]], counter: n, sourceSize: source };
   }
 
-  // chromium-tile-trace/scrubbers/lifetime/app.mjs
+  // scrubbers/lifetime/app.mjs
   var $ = (id) => document.getElementById(id);
   var ns = "http://www.w3.org/2000/svg";
   var mm = (n) => Number.isFinite(n) ? (n / 1048576).toFixed(2) + " MiB" : "unknown";
@@ -450,6 +457,10 @@
     sv(svg, "line", { x1: cursor, x2: cursor, y1: 18, y2: 114, stroke: "#fff", "pointer-events": "none" });
     $("needcount").textContent = inView.length + " events in window · " + all.length + " in producer/pool view";
     $("needdetail").textContent = needPick ? needTypes.find((x) => x[0] === needPick.kind)[1] + " · tile " + needPick.tile + " · layer " + needPick.layer + " · revision " + needPick.revision + " · " + ((needPick.ts - g.begin) / 1000).toFixed(3) + " ms" + (needPick.kind === "drop" ? " · exact backing #" + needPick.backing + " (ready at drop, not proved required)" : " · producer-level evidence; no exact backing attribution") : "Select an event or use Previous/Next. The producer-level demand tracks are not a proof of backing eviction causality.";
+    if (needPick) {
+      const r = needPick.layerRect;
+      $("needdetail").textContent += Array.isArray(r) && r.length === 4 && r.every(Number.isSafeInteger) && r[2] > 0 && r[3] > 0 ? " · direct layer-space tile rect: x " + r[0] + ", y " + r[1] + " · " + r[2] + " × " + r[3] + " (not screen pixels)" : " · no direct tile rectangle recorded";
+    }
   }
   function stepNeed(dir) {
     const g = model.groups[+$("pool").value];

@@ -67,9 +67,18 @@ export function needEvidence(events){
   const kind=e.name==='TileProvenance.BackingBudgetBreak'&&a.needed_now===true?'budget':e.name==='TileProvenance.AllowProgressWithoutTile'&&a.required_for_draw===true?'missing':e.name==='TileLedger.TileDrop'&&a.ready===true?'drop':null;
   if(!kind||!num(e.ts)||!int(e.pid))continue;
   if(kind==='drop'&&(!int(a.pool_id)||!int(a.backing_id)))continue;
-  out.push({ts:e.ts,pid:e.pid,kind,tile:int(a.tile_id)?a.tile_id:null,layer:int(a.layer_id)?a.layer_id:null,revision:int(a.content_revision??a.tree_revision)?(a.content_revision??a.tree_revision):null,...(kind==='drop'?{pool:a.pool_id,backing:a.backing_id}:{})});
+  const layerRect=demandLayerRect(a);
+  out.push({ts:e.ts,pid:e.pid,kind,layerRect,tile:int(a.tile_id)?a.tile_id:null,layer:int(a.layer_id)?a.layer_id:null,revision:int(a.content_revision??a.tree_revision)?(a.content_revision??a.tree_revision):null,...(kind==='drop'?{pool:a.pool_id,backing:a.backing_id}:{})});
  }
  return out.sort((a,b)=>a.ts-b.ts);
+}
+
+// Direct same-event layer-space geometry. It is not a screen-space or visibility witness.
+export function demandLayerRect(a){
+ const r=[a.demand_rect_x,a.demand_rect_y,a.demand_rect_w,a.demand_rect_h];
+ if(a.demand_coordinate_space!=='layer'||!r.every(int)||r[2]<=0||r[3]<=0||
+    !int(r[0]+r[2])||!int(r[1]+r[3]))return null;
+ return r;
 }
 
 // Contract for future opt-in screenshot capture instrumentation. These events

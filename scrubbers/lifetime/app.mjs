@@ -38,6 +38,11 @@ function drawNeed(g,t,left,right,x,cursor){
  sv(svg,'line',{x1:cursor,x2:cursor,y1:18,y2:114,stroke:'#fff','pointer-events':'none'});
  $('needcount').textContent=inView.length+' events in window · '+all.length+' in producer/pool view';
  $('needdetail').textContent=needPick?needTypes.find(x=>x[0]===needPick.kind)[1]+' · tile '+needPick.tile+' · layer '+needPick.layer+' · revision '+needPick.revision+' · '+((needPick.ts-g.begin)/1000).toFixed(3)+' ms'+(needPick.kind==='drop'?' · exact backing #'+needPick.backing+' (ready at drop, not proved required)':' · producer-level evidence; no exact backing attribution'):'Select an event or use Previous/Next. The producer-level demand tracks are not a proof of backing eviction causality.';
+ if(needPick){
+  const r=needPick.layerRect;
+  $('needdetail').textContent+=Array.isArray(r)&&r.length===4&&r.every(Number.isSafeInteger)&&r[2]>0&&r[3]>0?' · direct layer-space tile rect: x '+r[0]+', y '+r[1]+' · '+r[2]+' × '+r[3]+' (not screen pixels)':' · no direct tile rectangle recorded';
+ }
+
 }
 function stepNeed(dir){const g=model.groups[+$('pool').value];if(!g)return;const k=$('eventkind').value,rows=needEvents(g).filter(e=>k==='all'||e.kind===k);if(!rows.length){$('needdetail').textContent='No matching events in this trace.';return;}const at=needPick&&rows.includes(needPick)?rows.indexOf(needPick):-1,t=me(g);let e=at>=0?rows[at+dir]:(dir>0?rows.find(e=>e.ts>t):rows.filter(e=>e.ts<t).at(-1));if(!e)e=dir>0?rows[0]:rows.at(-1);goNeed(e,g);}
 $('eventprev').onclick=()=>stepNeed(-1);$('eventnext').onclick=()=>stepNeed(1);

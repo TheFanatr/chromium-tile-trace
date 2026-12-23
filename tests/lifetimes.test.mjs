@@ -73,3 +73,10 @@ test('experimental capture metadata remains descriptive without a region witness
  const shot={name:'Screenshot',pid:1,ts:10,args:{...a,source_id:7,frame_sequence:9,snapshot:'iVBORw0KGgo='}};
  const m=lifetimes([shot]);assert.equal(m.screenshots[0].captureContext.counter,5);assert.deepEqual(regionsForScreenshot(m,m.screenshots[0],10,-5,7,320,180),[]);
 });
+
+test('direct demand geometry survives when the tile has no backing, never becomes screenshot pixels',()=>{
+ const a={needed_now:true,tile_id:11,layer_id:9,content_revision:3,demand_coordinate_space:'layer',demand_rect_x:-10,demand_rect_y:20,demand_rect_w:128,demand_rect_h:64};
+ const d={name:'TileProvenance.BackingBudgetBreak',pid:10,ts:30000,args:a};
+ const events=[...sample(0,1,[]),...sample(100000,2,[]),d,{...d,ts:40000,args:{...a,demand_coordinate_space:'screenshot-pixels'}},{...d,ts:50000,args:{...a,demand_rect_w:0}}];
+ const m=lifetimes(events),g=m.groups[0];assert.deepEqual(g.needEvents[0].layerRect,[-10,20,128,64]);assert.equal(g.needEvents[0].backing,undefined);assert.equal(g.needEvents[1].layerRect,null);assert.equal(g.needEvents[2].layerRect,null);assert.deepEqual(m.screenshotRegions,[]);
+});

@@ -1,0 +1,73 @@
+diff --git a/components/viz/service/display/surface_aggregator.cc b/components/viz/service/display/surface_aggregator.cc
+--- a/components/viz/service/display/surface_aggregator.cc
++++ b/components/viz/service/display/surface_aggregator.cc
+@@ -25,6 +25,7 @@
+ #include "base/trace_event/typed_macros.h"
+ #include "cc/base/math_util.h"
+ #include "components/viz/common/features.h"
++#include "components/viz/common/frame_sinks/copy_output_request.h"
+ #include "components/viz/common/quads/aggregated_render_pass.h"
+ #include "components/viz/common/quads/aggregated_render_pass_draw_quad.h"
+ #include "components/viz/common/quads/compositor_frame.h"
+@@ -49,6 +50,7 @@
+ #include "components/viz/service/surfaces/surface_client.h"
+ #include "components/viz/service/surfaces/surface_manager.h"
+ #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
++#include "third_party/perfetto/include/perfetto/tracing/track.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/rect_conversions.h"
+ #include "ui/gfx/geometry/rect_f.h"
+@@ -181,6 +183,37 @@
+     output_requests->push_back(std::move(it->second));
+   }
+   copy_requests->erase(request_range.first, request_range.second);
++}
++
++// A trace-local join to the CopyOutputRequest lifetime already emitted in the
++// viz category. This is selection, not successful copying or presentation.
++// Geometry is render-pass-local and must never be shown as screenshot pixels.
++// No new capture is made; secure requests and request source/crop IDs are
++// deliberately excluded.
++void TraceTileLedgerCopyPassSelected(
++    const ResolvedFrameData& resolved_frame,
++    const ResolvedPassData& resolved_pass,
++    const AggregatedRenderPass& copy_pass) {
++  for (const auto& request : copy_pass.copy_requests) {
++    if (request->is_secure()) {
++      continue;
++    }
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.VizCopyPassSelected",
++        perfetto::Track::FromPointer(request.get()),
++        "surface_serial",
++        GetTileLedgerSurfaceSerial(resolved_frame.surface()->surface_id()),
++        "frame_token", resolved_frame.GetMetadata().frame_token,
++        "active_frame_index", resolved_frame.surface()->GetActiveFrameIndex(),
++        "source_render_pass_id",
++        resolved_pass.render_pass().id.GetUnsafeValue(),
++        "aggregated_render_pass_id", copy_pass.id.GetUnsafeValue(),
++        "is_root_pass", resolved_pass.is_root(),
++        "output_x", copy_pass.output_rect.x(),
++        "output_y", copy_pass.output_rect.y(),
++        "output_width", copy_pass.output_rect.width(),
++        "output_height", copy_pass.output_rect.height());
++  }
+ }
+ 
+ // Create a clip rect for an aggregated quad from the original clip rect and
+@@ -1030,6 +1063,7 @@
+                     surface_quad->override_child_dynamic_range_limit);
+ 
+     SetRenderPassDamageRect(copy_pass.get(), resolved_pass);
++    TraceTileLedgerCopyPassSelected(resolved_frame, resolved_pass, *copy_pass);
+ 
+     dest_pass_list_->push_back(std::move(copy_pass));
+   }
+@@ -1612,6 +1646,7 @@
+                     MaskFilterInfoExt(), std::nullopt, std::nullopt);
+ 
+     SetRenderPassDamageRect(copy_pass.get(), resolved_pass);
++    TraceTileLedgerCopyPassSelected(resolved_frame, resolved_pass, *copy_pass);
+ 
+     dest_pass_list_->push_back(std::move(copy_pass));
+   }

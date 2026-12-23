@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lifetimes,needEvidence,regionsForScreenshot,layerObservationAt} from '../scrubbers/lifetime/lifetimes.mjs';
+import {lifetimes,needEvidence,regionsForScreenshot,layerObservationAt,captureContext} from '../scrubbers/lifetime/lifetimes.mjs';
 import {project} from '../scrubbers/paired/project-pair.mjs';
 const E=(name,t,id,a={},pid=10,pool=-5)=>({name:'TileLedger.'+name,pid,ts:t,args:{pool_id:pool,sample_id:id,...a}});
 function sample(t,id,backings,pid=10,pool=-5){
@@ -65,4 +65,11 @@ test('owner geometry requires one exact untruncated same-cut in-use owner',()=>{
  ...sample(200000,3,[[7,'busy',4]]),summary(200000,3),owner(200000,3),
  ...sample(300000,4,[[7,'in-use',4]]),summary(300000,4,true),owner(300000,4)];
  const g=lifetimes(events).groups[0];assert.deepEqual(layerObservationAt(g,7,50000).rect,[10,20,32,64]);assert.equal(layerObservationAt(g,7,100000),null);assert.equal(layerObservationAt(g,7,200000),null);assert.equal(layerObservationAt(g,7,300000),null);
+});
+
+test('experimental capture metadata remains descriptive without a region witness',()=>{
+ const a={capture_bitmap_width:320,capture_bitmap_height:180,capture_visible_x:0,capture_visible_y:0,capture_source_version:1,capture_sub_version:0,capture_source_size_known:true,capture_source_width:640,capture_source_height:360,capture_counter_known:true,capture_counter:5};
+ const context=captureContext(a);assert.deepEqual(context.sourceSize,[640,360]);assert.deepEqual(context.bitmap,[320,180]);assert.equal(captureContext({...a,capture_source_size_known:false}).sourceSize,null);assert.equal(captureContext({...a,capture_bitmap_width:0}),null);
+ const shot={name:'Screenshot',pid:1,ts:10,args:{...a,source_id:7,frame_sequence:9,snapshot:'iVBORw0KGgo='}};
+ const m=lifetimes([shot]);assert.equal(m.screenshots[0].captureContext.counter,5);assert.deepEqual(regionsForScreenshot(m,m.screenshots[0],10,-5,7,320,180),[]);
 });

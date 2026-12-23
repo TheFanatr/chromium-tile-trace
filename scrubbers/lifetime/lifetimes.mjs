@@ -13,7 +13,7 @@ export function lifetimes(input){
  const samples=new Map(), lifecycle=new Map(), markers=[], screenshots=[];
  for(const e of raw){
   const a=args(e);
-  if(e.name==='Screenshot'&&typeof a.snapshot==='string'&&a.snapshot.length<=4000000&&/^[A-Za-z0-9+/=]+$/.test(a.snapshot)&&screenshots.length<200){const mime=a.snapshot.startsWith('iVBOR')?'image/png':a.snapshot.startsWith('/9j/')?'image/jpeg':null;if(mime)screenshots.push({ts:e.ts,source:'Opt-in trace screenshot event timestamp; expected display time is an estimate, not a backing join',expectedDisplayTime:num(a.expected_display_time)?a.expected_display_time:null,frameSequence:int(a.frame_sequence)?a.frame_sequence:null,sourceId:int(a.source_id)?a.source_id:null,src:'data:'+mime+';base64,'+a.snapshot})};
+  if(e.name==='Screenshot'&&typeof a.snapshot==='string'&&a.snapshot.length<=4000000&&/^[A-Za-z0-9+/=]+$/.test(a.snapshot)&&screenshots.length<200){const mime=a.snapshot.startsWith('iVBOR')?'image/png':a.snapshot.startsWith('/9j/')?'image/jpeg':null;if(mime)screenshots.push({ts:e.ts,source:'Opt-in trace screenshot event timestamp; expected display time is an estimate, not a backing join',expectedDisplayTime:num(a.expected_display_time)?a.expected_display_time:null,frameSequence:int(a.frame_sequence)?a.frame_sequence:null,sourceId:int(a.source_id)?a.source_id:null,captureContext:captureContext(a),src:'data:'+mime+';base64,'+a.snapshot})};
   if(e.name==='TimeStamp'&&/^fixture-frame:\d+$/.test(a.message??''))markers.push({pid:e.pid,ts:e.ts,frame:Number(a.message.split(':')[1])});
   if(e.name==='TileLedger.Sample'&&int(a.pool_id)&&int(a.sample_id)){
    const k=key(e,a);if(!samples.has(k))samples.set(k,{k,pid:e.pid,pool:a.pool_id,ts:e.ts,id:a.sample_id,hard:num(a.hard_bytes)?a.hard_bytes:null,soft:num(a.soft_bytes)?a.soft_bytes:null,charged:a.charged_bytes,exact:cuts.get(k)?.exact===true,rows:new Map()});
@@ -124,4 +124,14 @@ export function layerObservationAt(group,backing,ts){
  const lane=group.lanes.find(l=>l.id===backing);
  const rows=(lane?.ownerObservations??[]).filter(o=>o.sampleId===cut.id&&o.ts===cut.ts);
  return rows.length===1?rows[0]:null;
+}
+
+// Descriptive metadata from the same existing DevTools Screenshot event.
+// This is deliberately not a region or proof of captured-frame attribution.
+export function captureContext(a){
+ const v=[a.capture_bitmap_width,a.capture_bitmap_height,a.capture_visible_x,a.capture_visible_y,a.capture_source_version,a.capture_sub_version];
+ if(!v.every(int)||v[0]<=0||v[1]<=0||v[2]<0||v[3]<0||v[4]<0||v[5]<0)return null;
+ const n=a.capture_counter_known===true&&int(a.capture_counter)?a.capture_counter:null;
+ const source=a.capture_source_size_known===true&&int(a.capture_source_width)&&a.capture_source_width>0&&int(a.capture_source_height)&&a.capture_source_height>0?[a.capture_source_width,a.capture_source_height]:null;
+ return {bitmap:[v[0],v[1]],visibleOrigin:[v[2],v[3]],version:[v[4],v[5]],counter:n,sourceSize:source};
 }

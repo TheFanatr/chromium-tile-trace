@@ -1,0 +1,35 @@
+diff --git a/content/browser/devtools/protocol/tracing_handler.cc b/content/browser/devtools/protocol/tracing_handler.cc
+--- a/content/browser/devtools/protocol/tracing_handler.cc
++++ b/content/browser/devtools/protocol/tracing_handler.cc
+@@ -1134,10 +1134,30 @@
+   uint64_t frame_sequence = *frame->metadata().frame_sequence;
+   uint64_t source_id = *frame->metadata().source_id;
+ 
++  // Capture geometry travels alongside the screenshot that DevTools already
++  // requested. These dimensions are descriptive, not a tile-to-image join.
++  // Do not start a new capture or record crop target identifiers here.
++  const auto& capture = frame->metadata().capture;
++  const auto& visible = frame->visible_rect();
++
+   TRACE_EVENT_INSTANT(TRACE_DISABLED_BY_DEFAULT("devtools.screenshot"),
+                       "Screenshot", "expected_display_time",
+                       expected_display_time, "frame_sequence", frame_sequence,
+-                      "source_id", source_id, "snapshot",
++                      "source_id", source_id,
++                      "capture_counter_known", capture.counter.has_value(),
++                      "capture_counter", capture.counter.value_or(0),
++                      "capture_source_version", capture.version.source,
++                      "capture_sub_version", capture.version.sub_capture,
++                      "capture_source_size_known", capture.source_size.has_value(),
++                      "capture_source_width",
++                      capture.source_size ? capture.source_size->width() : 0,
++                      "capture_source_height",
++                      capture.source_size ? capture.source_size->height() : 0,
++                      "capture_visible_x", visible.x(),
++                      "capture_visible_y", visible.y(),
++                      "capture_bitmap_width", skbitmap.width(),
++                      "capture_bitmap_height", skbitmap.height(),
++                      "snapshot",
+                       std::make_unique<DevToolsTraceableScreenshot>(skbitmap));
+ 
+   ++number_of_screenshots_from_video_consumer_;

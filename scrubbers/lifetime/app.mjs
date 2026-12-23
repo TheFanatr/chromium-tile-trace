@@ -1,4 +1,4 @@
-import {lifetimes,regionsForScreenshot,layerObservationAt} from './lifetimes.mjs';
+import {lifetimes,regionsForScreenshot,demandRegionsForScreenshot,layerObservationAt} from './lifetimes.mjs';
 const $=id=>document.getElementById(id),ns='http://www.w3.org/2000/svg';
 const mm=n=>Number.isFinite(n)?(n/1048576).toFixed(2)+' MiB':'unknown',color={'in-use':'#60aee5',busy:'#ffae58',unused:'#708092'};
 const sv=(parent,t,attrs,text)=>{const e=document.createElementNS(ns,t);for(const[k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=String(text);parent.append(e);return e};
@@ -16,10 +16,20 @@ function showImage(g,t){const all=(model.screenshots??[]).filter(s=>Number.isFin
 
  const drawRegions=()=>{const img=$('shot'),overlay=$('shotoverlay');overlay.replaceChildren();if(img.getAttribute('src')!==closest.src)return;
   if(closest.captureContext&&[closest.captureContext.bitmap,closest.captureContext.visibleOrigin].every(a=>Array.isArray(a)&&a.length===2&&a.every(Number.isSafeInteger))&&(closest.captureContext.sourceSize===null||Array.isArray(closest.captureContext.sourceSize)&&closest.captureContext.sourceSize.length===2&&closest.captureContext.sourceSize.every(Number.isSafeInteger))){const c=closest.captureContext;$('shotcontext').textContent='Capture bitmap '+c.bitmap.join(' × ')+' · source size '+(c.sourceSize?.join(' × ')??'unknown')+' · visible origin '+c.visibleOrigin.join(', ')+' · geometry metadata only, not a tile join.';}
-  if(selected===null){$('shotgeometry').textContent='Select a backing to check for exact screenshot-pixel geometry.';return}
-  const regions=regionsForScreenshot(model,closest,g.pid,g.pool,selected,img.naturalWidth,img.naturalHeight);
-  $('shotgeometry').textContent=regions.length?regions.length+' recorded screenshot-pixel regions for backing #'+selected:'No exact screenshot-coordinate witness for backing #'+selected+'; no overlay inferred.';
-  for(const r of regions){const box=el(overlay,'div');box.className='shot-region';box.style.left=(100*r.x/r.width)+'%';box.style.top=(100*r.y/r.height)+'%';box.style.width=(100*r.w/r.width)+'%';box.style.height=(100*r.h/r.height)+'%';}
+  if(!needPick&&selected===null){$('shotgeometry').textContent='Select a backing or demand event to check exact screenshot geometry.';return}
+  const messages=[];
+  function paint(regions,kind){for(const r of regions){const box=el(overlay,'div');box.className='shot-region'+(kind==='tile'?' shot-tile-region':'');box.style.left=(100*r.x/r.width)+'%';box.style.top=(100*r.y/r.height)+'%';box.style.width=(100*r.w/r.width)+'%';box.style.height=(100*r.h/r.height)+'%';}}
+  if(selected!==null){
+   const regions=regionsForScreenshot(model,closest,g.pid,g.pool,selected,img.naturalWidth,img.naturalHeight);
+   paint(regions,'backing');
+   messages.push(regions.length?regions.length+' recorded backing regions for #'+selected:'No exact screenshot-coordinate witness for backing #'+selected+'; no overlay inferred.');
+  }
+  if(needPick){
+   const regions=demandRegionsForScreenshot(model,closest,g,needPick,img.naturalWidth,img.naturalHeight);
+   paint(regions,'tile');
+   messages.push(regions.length?'Dashed gold: '+regions.length+' recorded intended footprint regions for tile '+needPick.tile+'; not proof it drew or caused blanking.':'No exact screenshot-coordinate witness for this demand event; no tile outline inferred.');
+  }
+  $('shotgeometry').textContent=messages.join(' ');
  };
  $('shot').onload=drawRegions; if($('shot').complete)drawRegions();
  for(const s of all){const b=el($('strip'),'button');b.className='thumb';b.setAttribute('aria-pressed',String(s===closest));const pic=el(b,'img');pic.src=s.src;pic.alt=s.frame?'Frame '+s.frame:'Trace screenshot';el(b,'span',s.frame?'Frame '+s.frame:((s.ts-g.begin)/1000).toFixed(0)+' ms');b.onclick=()=>{shotPick=s;$('time').value=Math.max(0,Math.round((s.ts-g.begin)/1000));draw()}}
@@ -27,7 +37,7 @@ function showImage(g,t){const all=(model.screenshots??[]).filter(s=>Number.isFin
 
 const needTypes=[['missing','Required tile missing','#ff5d96'],['budget','Required now: budget blocked','#f0dd77'],['drop','Ready tile dropped','#b9a5ff']];
 const needEvents=g=>(g.needEvents??[]).filter(e=>Number.isFinite(e.ts)&&e.pid===g.pid&&needTypes.some(x=>x[0]===e.kind)&&(e.kind!=='drop'||e.pool===g.pool));
-function goNeed(e,g){if(needPick?.kind==='drop'&&$('search').value===String(needPick.backing))$('search').value='';needPick=e;shotPick=null;$('time').value=Math.max(0,Math.round((e.ts-g.begin)/1000));if(e.kind==='drop'&&Number.isSafeInteger(e.backing)){selected=e.backing;$('search').value=String(e.backing);}draw();}
+function goNeed(e,g){if(needPick?.kind==='drop'&&$('search').value===String(needPick.backing))$('search').value='';needPick=e;selected=null;shotPick=null;$('time').value=Math.max(0,Math.round((e.ts-g.begin)/1000));if(e.kind==='drop'&&Number.isSafeInteger(e.backing)){selected=e.backing;$('search').value=String(e.backing);}draw();}
 function drawNeed(g,t,left,right,x,cursor){
  const all=needEvents(g),inView=all.filter(e=>e.ts>=left&&e.ts<=right),svg=$('needtracks');svg.replaceChildren();
  for(let i=0;i<=4;i++){const at=left+(right-left)*i/4;sv(svg,'line',{x1:x(at),x2:x(at),y1:19,y2:114,stroke:'#354553'});sv(svg,'text',{x:x(at),y:12,class:'tick','text-anchor':'middle'},((at-g.begin)/1000).toFixed(0)+' ms')}
@@ -61,11 +71,11 @@ function draw(){const g=model.groups[+$('pool').value];if(!g)return;let t=Math.m
  const filter=$('search').value.trim(),only=$('liveonly').checked;let lanes=g.lanes.filter(l=>String(l.id).includes(filter)&&l.last>=left&&l.first<=right&&(!only||l.segments.some(s=>s.from<=t&&s.to>=t)));$('count').textContent=lanes.length+' of '+g.lanes.length+' backings';const svg=$('lanes');svg.replaceChildren();svg.setAttribute('viewBox','0 0 1000 '+Math.max(50,32+lanes.length*21));const height=32+lanes.length*21;
  for(let i=0;i<=4;i++){const ts=left+(right-left)*i/4;sv(svg,'line',{x1:x(ts),x2:x(ts),y1:22,y2:height,stroke:'#354553'});sv(svg,'text',{x:x(ts),y:15,class:'tick','text-anchor':'middle'},((ts-g.begin)/1000).toFixed(0)+' ms')}
  for(const m of g.markers.filter(m=>m.ts>=left&&m.ts<=right&&m.frame%5===0)){sv(svg,'line',{x1:x(m.ts),x2:x(m.ts),y1:22,y2:height,stroke:'#708092','stroke-dasharray':'2 4'});sv(svg,'text',{x:x(m.ts),y:29,class:'tick'},'F'+m.frame)}
- lanes.forEach((l,i)=>{const y=34+21*i;if(i%2||selected===l.id)sv(svg,'rect',{x:0,y,width:1000,height:21,fill:selected===l.id?'#263849':'#141e28'});const label=sv(svg,'text',{x:7,y:y+13,class:'rowlabel',tabindex:0,role:'button','aria-label':'Backing '+l.id},'#'+l.id+' · '+mm(l.maxBytes));const pick=()=>{selected=l.id;draw();$('detail').textContent='Backing '+l.id+' · first observed '+((l.first-g.begin)/1000).toFixed(1)+' ms · last observed '+((l.last-g.begin)/1000).toFixed(1)+' ms\n'+l.segments.filter(s=>s.from<=t&&s.to>=t).map(s=>s.state+' · '+mm(s.bytes)+' · resource '+s.resource+' · content '+s.content).join('\n')+'\nLifecycle events in window: '+l.events.filter(e=>e.ts>=left&&e.ts<=right).map(e=>e.type+' at '+((e.ts-g.begin)/1000).toFixed(1)+' ms').join(', ')};label.onclick=pick;label.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}};
+ lanes.forEach((l,i)=>{const y=34+21*i;if(i%2||selected===l.id)sv(svg,'rect',{x:0,y,width:1000,height:21,fill:selected===l.id?'#263849':'#141e28'});const label=sv(svg,'text',{x:7,y:y+13,class:'rowlabel',tabindex:0,role:'button','aria-label':'Backing '+l.id},'#'+l.id+' · '+mm(l.maxBytes));const pick=()=>{needPick=null;selected=l.id;draw();$('detail').textContent='Backing '+l.id+' · first observed '+((l.first-g.begin)/1000).toFixed(1)+' ms · last observed '+((l.last-g.begin)/1000).toFixed(1)+' ms\n'+l.segments.filter(s=>s.from<=t&&s.to>=t).map(s=>s.state+' · '+mm(s.bytes)+' · resource '+s.resource+' · content '+s.content).join('\n')+'\nLifecycle events in window: '+l.events.filter(e=>e.ts>=left&&e.ts<=right).map(e=>e.type+' at '+((e.ts-g.begin)/1000).toFixed(1)+' ms').join(', ')};label.onclick=pick;label.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}};
  for(const s of l.segments){if(s.to<left||s.from>right)continue;const a=x(Math.max(s.from,left)),b=x(Math.min(s.to,right));const bar=sv(svg,'rect',{x:a,y:y+4,width:Math.max(1.5,b-a),height:13,rx:1,fill:color[s.state]??'#9b89b2'});sv(bar,'title',{},'Backing '+l.id+' · '+s.state+' · '+mm(s.bytes)+' · resource '+s.resource+' · content '+s.content);bar.onclick=pick}
  for(const e of l.events){if(e.ts<left||e.ts>right)continue;const mark=sv(svg,'line',{x1:x(e.ts),x2:x(e.ts),y1:y+2,y2:y+19,stroke:e.type==='Destroy'?'#f76e6e':e.type==='Return'?'#b4e8af':'#fdd888','stroke-width':2});sv(mark,'title',{},e.type+' · resource '+e.resource);mark.onclick=pick}});
  sv(svg,'line',{x1:cursor,x2:cursor,y1:23,y2:height,stroke:'#fff','stroke-width':1,'pointer-events':'none'});
 }
-$('pool').onchange=selectGroup;$('time').oninput=()=>{shotPick=null;needPick=null;draw()};$('zoom').onchange=draw;$('search').oninput=draw;$('liveonly').onchange=draw;$('first').onclick=()=>{$('time').value=0;shotPick=null;draw()};$('last').onclick=()=>{$('time').value=$('time').max;shotPick=null;draw()};$('demo').onclick=()=>mount(demo());
+$('pool').onchange=selectGroup;$('time').oninput=()=>{shotPick=null;needPick=null;draw()};$('zoom').onchange=draw;$('search').oninput=()=>{needPick=null;selected=null;draw()};$('liveonly').onchange=draw;$('first').onclick=()=>{$('time').value=0;shotPick=null;needPick=null;draw()};$('last').onclick=()=>{$('time').value=$('time').max;shotPick=null;needPick=null;draw()};$('demo').onclick=()=>mount(demo());
 $('file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;let input;if(f.name.endsWith('.gz')){const stream=f.stream().pipeThrough(new DecompressionStream('gzip'));input=JSON.parse(await new Response(stream).text())}else input=JSON.parse(await f.text());mount(input?.schema===1&&input.groups?input:lifetimes(input))}catch(err){$('status').textContent=String(err.message??'Invalid local trace')}};
 const preload=$('preload').textContent.trim();mount(preload==='null'||!preload?demo():JSON.parse(preload));

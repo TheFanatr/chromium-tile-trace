@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lifetimes,needEvidence,regionsForScreenshot,layerObservationAt,captureContext} from '../scrubbers/lifetime/lifetimes.mjs';
+import {lifetimes,needEvidence,regionsForScreenshot,demandRegionsForScreenshot,layerObservationAt,captureContext} from '../scrubbers/lifetime/lifetimes.mjs';
 import {project} from '../scrubbers/paired/project-pair.mjs';
 const E=(name,t,id,a={},pid=10,pool=-5)=>({name:'TileLedger.'+name,pid,ts:t,args:{pool_id:pool,sample_id:id,...a}});
 function sample(t,id,backings,pid=10,pool=-5){
@@ -79,4 +79,21 @@ test('direct demand geometry survives when the tile has no backing, never become
  const d={name:'TileProvenance.BackingBudgetBreak',pid:10,ts:30000,args:a};
  const events=[...sample(0,1,[]),...sample(100000,2,[]),d,{...d,ts:40000,args:{...a,demand_coordinate_space:'screenshot-pixels'}},{...d,ts:50000,args:{...a,demand_rect_w:0}}];
  const m=lifetimes(events),g=m.groups[0];assert.deepEqual(g.needEvents[0].layerRect,[-10,20,128,64]);assert.equal(g.needEvents[0].backing,undefined);assert.equal(g.needEvents[1].layerRect,null);assert.equal(g.needEvents[2].layerRect,null);assert.deepEqual(m.screenshotRegions,[]);
+});
+
+test('exact captured-frame demand tile footprints work for unbacked tiles, not inferred from time or layer',()=>{
+ const D={name:'TileProvenance.AllowProgressWithoutTile',pid:10,ts:30000,args:{required_for_draw:true,tile_id:9,layer_id:2,content_revision:5}};
+ const S={name:'Screenshot',pid:1,ts:40000,args:{snapshot:'iVBORw0KGgo=',source_id:7,frame_sequence:9}};
+ const R={name:'TileProvenance.ScreenshotTileRegion',pid:1,ts:41000,args:{capture_source_id:7,capture_frame_sequence:9,capture_ts:40000,producer_pid:10,decision_kind:'missing',decision_ts:30000,tile_id:9,layer_id:2,content_revision:5,pixel_width:100,pixel_height:80,rect_x:20,rect_y:5,rect_w:30,rect_h:15,coordinate_space:'screenshot-pixels',region_semantics:'intended-tile-footprint'}};
+ const raw=[...sample(0,1,[]),...sample(100000,2,[]),D,S,R],m=lifetimes(raw),g=m.groups[0],event=g.needEvents[0],shot=m.screenshots[0];
+ assert.equal(event.backing,undefined);assert.equal(demandRegionsForScreenshot(m,shot,g,event,100,80).length,1);
+ assert.equal(demandRegionsForScreenshot(m,shot,g,{...event,revision:6},100,80).length,0);
+ assert.equal(demandRegionsForScreenshot(m,{...shot,ts:40001},g,event,100,80).length,0);
+ assert.equal(demandRegionsForScreenshot(m,shot,g,event,101,80).length,0);
+ assert.equal(demandRegionsForScreenshot(m,shot,{...g,needEvents:[event,event]},event,100,80).length,0);
+ assert.equal(demandRegionsForScreenshot({...m,screenshots:[shot,shot]},shot,g,event,100,80).length,0);
+ assert.equal(lifetimes([...raw.slice(0,-1),{...R,args:{...R.args,coordinate_space:'layer'}}]).screenshotTileRegions.length,0);
+ assert.equal(lifetimes([...raw.slice(0,-1),{...R,args:{...R.args,decision_ts:null}}]).screenshotTileRegions.length,0);
+ assert.equal(lifetimes([...raw.slice(0,-1),{...R,args:{...R.args,rect_x:90}}]).screenshotTileRegions.length,0);
+ assert.equal(lifetimes(raw.slice(0,-1)).screenshotTileRegions.length,0);
 });

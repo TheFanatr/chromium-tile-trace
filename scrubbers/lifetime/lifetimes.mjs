@@ -57,7 +57,7 @@ export function lifetimes(input){
   const begin=seq[0].ts,end=seq.at(-1).ts;
   out.push({pid,pool,begin,end,samples:seq.map(({ts,id,exact,charged,hard,soft})=>({ts,id,exact,charged,hard,soft})),lanes:[...lanes.values()].sort((a,b)=>a.first-b.first||a.id-b.id),markers:markers.filter(m=>m.pid===pid&&m.ts>=begin&&m.ts<=end),needEvents:needEvents.filter(e=>e.pid===pid&&e.ts>=begin&&e.ts<=end&&(e.kind!=="drop"||e.pool===pool))});
  }
- return {schema:1,groups:out,screenshots:screenshots.sort((a,b)=>a.ts-b.ts),screenshotRegions:screenGeometry(raw)};
+ return {schema:1,groups:out,screenshots:screenshots.sort((a,b)=>a.ts-b.ts),screenshotRegions:screenGeometry(raw),screenshotTileRegions:screenTileGeometry(raw)};
 }
 
 export function needEvidence(events){
@@ -102,6 +102,35 @@ export function regionsForScreenshot(model,shot,pid,pool,backing,width,height){
  // Multiple separate visible fragments may be present. Conflicting capture
  // dimensions are not silently reprojected to this bitmap.
  return rows.filter((r,i)=>rows.findIndex(x=>x.x===r.x&&x.y===r.y&&x.w===r.w&&x.h===r.h)===i);
+}
+
+// A missing tile need not have a backing ID. A future explicitly opted-in
+// capture producer may witness an intended tile footprint on the exact image.
+// This is not a claim the tile was drawn, blank, or caused that frame.
+const demandKey=r=>JSON.stringify([r.pid,r.kind,r.decisionTs??r.ts,r.tile,r.layer,r.revision,r.kind==='drop'?r.pool:null,r.kind==='drop'?r.backing:null]);
+const knownDemand=r=>r&&['budget','missing','drop'].includes(r.kind)&&[r.pid,r.decisionTs??r.ts,r.tile,r.layer,r.revision].every(int)&&(r.kind!=='drop'||[r.pool,r.backing].every(int));
+const validPixels=r=>[r.width,r.height,r.x,r.y,r.w,r.h].every(int)&&r.width>0&&r.height>0&&r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.w<=r.width-r.x&&r.h<=r.height-r.y;
+export function screenTileGeometry(events){
+ const regions=[];
+ for(const e of events){
+  if(e.name!=='TileProvenance.ScreenshotTileRegion')continue;
+  const a=args(e);
+  if(a.coordinate_space!=='screenshot-pixels'||a.region_semantics!=='intended-tile-footprint'||![a.capture_source_id,a.capture_frame_sequence,a.capture_ts].every(int)||a.capture_frame_sequence<0)continue;
+  const r={sourceId:a.capture_source_id,frameSequence:a.capture_frame_sequence,ts:a.capture_ts,pid:a.producer_pid,kind:a.decision_kind,decisionTs:a.decision_ts,tile:a.tile_id,layer:a.layer_id,revision:a.content_revision,pool:a.pool_id,backing:a.backing_id,width:a.pixel_width,height:a.pixel_height,x:a.rect_x,y:a.rect_y,w:a.rect_w,h:a.rect_h,semantics:a.region_semantics};
+  if(!knownDemand(r)||!int(r.decisionTs)||!validPixels(r))continue;
+  regions.push(r);if(regions.length>=20000)break;
+ }
+ return regions;
+}
+export function demandRegionsForScreenshot(model,shot,group,event,width,height){
+ if(!shot||!group||!knownDemand(event)||event.pid!==group.pid||(event.kind==='drop'&&event.pool!==group.pool)||![shot.sourceId,shot.frameSequence,shot.ts,width,height].every(int)||width<=0||height<=0)return [];
+ const same=s=>s.sourceId===shot.sourceId&&s.frameSequence===shot.frameSequence&&s.ts===shot.ts;
+ if(!Array.isArray(model.screenshots)||!Array.isArray(group.needEvents)||model.screenshots.filter(same).length!==1)return [];
+ const key=demandKey(event);
+ // A duplicate decision is ambiguous even if all its other fields match.
+ if((group.needEvents??[]).filter(e=>knownDemand(e)&&demandKey(e)===key).length!==1)return [];
+ const matching=(Array.isArray(model.screenshotTileRegions)?model.screenshotTileRegions:[]).filter(r=>same(r)&&knownDemand(r)&&int(r.decisionTs)&&demandKey(r)===key&&r.semantics==='intended-tile-footprint'&&r.width===width&&r.height===height&&validPixels(r));
+ return matching.filter((r,i)=>matching.findIndex(x=>x.x===r.x&&x.y===r.y&&x.w===r.w&&x.h===r.h)===i);
 }
 
 // Layer-space owner geometry only. No projection into screenshot pixels is

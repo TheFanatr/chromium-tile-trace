@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src data:;connect-src 'none'">
 <title>Chromium Tile Trace · Backing lifetimes</title>
 <style>
-:root{color-scheme:dark;background:#10151d;color:#edf0f6;font:14px/1.45 system-ui}*{box-sizing:border-box}body{margin:0}main{padding:20px;max-width:1500px;margin:auto}h1{font-size:clamp(1.7rem,4vw,2.45rem);margin:.1em 0;letter-spacing:-.04em}p{margin:6px 0}.muted{color:#a6b5c4}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0}input,select,button{font:inherit;max-width:100%}input[type=range]{flex:1;min-width:140px;accent-color:#71dfd6}button,select{background:#192731;color:#f0f7fe;border:1px solid #516674;border-radius:3px;padding:7px}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #71dfd6;outline-offset:2px}.panel{min-width:0;border:1px solid #354553;background:#141e28;padding:12px;margin:12px 0}.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px}.scroll{min-width:0;max-height:560px;overflow:auto;border:1px solid #354553;background:#101820}svg{display:block;min-width:940px;width:100%;height:auto;font:11px system-ui}#memory{min-width:650px}#memorybox{min-width:0;max-width:100%;overflow:auto}.shot-frame{display:inline-block;position:relative;max-width:100%;line-height:0;vertical-align:top}.shot{display:block;max-width:100%;height:auto;border:1px solid #354553}.shot-overlay{position:absolute;inset:1px;pointer-events:none;overflow:hidden}.shot-region{position:absolute;border:2px solid #ff5d96;background:#ff5d9622}.strip{display:flex;overflow:auto;gap:8px;margin-top:10px;padding-bottom:5px}.thumb{flex:0 0 118px;display:grid;gap:4px;text-align:left;padding:4px}.thumb img{width:108px;height:61px;object-fit:contain;background:#101820}.thumb[aria-pressed=true]{border:2px solid #71dfd6}.swatches{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.swatches span:before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;background:var(--c)}#detail{white-space:pre-wrap;overflow-wrap:anywhere}.tick{fill:#a6b5c4}.rowlabel{fill:#e7ebf0}.selected{fill:#263849} @media(max-width:760px){main{padding:10px}.split{grid-template-columns:minmax(0,1fr)}}
+:root{color-scheme:dark;background:#10151d;color:#edf0f6;font:14px/1.45 system-ui}*{box-sizing:border-box}body{margin:0}main{padding:20px;max-width:1500px;margin:auto}h1{font-size:clamp(1.7rem,4vw,2.45rem);margin:.1em 0;letter-spacing:-.04em}p{margin:6px 0}.muted{color:#a6b5c4}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0}input,select,button{font:inherit;max-width:100%}input[type=range]{flex:1;min-width:140px;accent-color:#71dfd6}button,select{background:#192731;color:#f0f7fe;border:1px solid #516674;border-radius:3px;padding:7px}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #71dfd6;outline-offset:2px}.panel{min-width:0;border:1px solid #354553;background:#141e28;padding:12px;margin:12px 0}.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px}.scroll{min-width:0;max-height:560px;overflow:auto;border:1px solid #354553;background:#101820}svg{display:block;min-width:940px;width:100%;height:auto;font:11px system-ui}#memory{min-width:650px}#memorybox{min-width:0;max-width:100%;overflow:auto}.shot-frame{display:inline-block;position:relative;max-width:100%;line-height:0;vertical-align:top}.shot{display:block;max-width:100%;height:auto;border:1px solid #354553}.shot-overlay{position:absolute;inset:1px;pointer-events:none;overflow:hidden}.shot-region{position:absolute;border:2px solid #ff5d96;background:#ff5d9622}.shot-tile-region{border:2px dashed #f0dd77;background:#f0dd7715}.strip{display:flex;overflow:auto;gap:8px;margin-top:10px;padding-bottom:5px}.thumb{flex:0 0 118px;display:grid;gap:4px;text-align:left;padding:4px}.thumb img{width:108px;height:61px;object-fit:contain;background:#101820}.thumb[aria-pressed=true]{border:2px solid #71dfd6}.swatches{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.swatches span:before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;background:var(--c)}#detail{white-space:pre-wrap;overflow-wrap:anywhere}.tick{fill:#a6b5c4}.rowlabel{fill:#e7ebf0}.selected{fill:#263849} @media(max-width:760px){main{padding:10px}.split{grid-template-columns:minmax(0,1fr)}}
 </style>
 <main><h1>Backing lifetimes</h1><p class="muted">Every row is one backing ID in a specific producer process and pool. Rectangles span consecutive verified census cuts, not inferred allocation events. Missing/invalid cuts, destruction or long gaps break the line. A dot is a single observed census. Pool residence and tile necessity are different. Release means the producer relinquishes a lease; busy means the backing remains charged until the compositor returns it. Neither proves that a tile is still required.</p>
 <div class="controls"><label>Local trace or projection <input id="file" type="file" accept=".json,.gz"></label><button id="demo">Generated example</button><label>Producer pool <select id="pool"></select></label><label>Window <select id="zoom"><option value="2">2 s</option><option value="5" selected>5 s</option><option value="full">Full trace</option></select></label></div><p id="status" role="status" class="muted"></p>
@@ -196,7 +196,7 @@
       const begin = seq[0].ts, end = seq.at(-1).ts;
       out.push({ pid, pool, begin, end, samples: seq.map(({ ts, id, exact, charged, hard, soft }) => ({ ts, id, exact, charged, hard, soft })), lanes: [...lanes.values()].sort((a, b) => a.first - b.first || a.id - b.id), markers: markers.filter((m) => m.pid === pid && m.ts >= begin && m.ts <= end), needEvents: needEvents.filter((e) => e.pid === pid && e.ts >= begin && e.ts <= end && (e.kind !== "drop" || e.pool === pool)) });
     }
-    return { schema: 1, groups: out, screenshots: screenshots.sort((a, b) => a.ts - b.ts), screenshotRegions: screenGeometry(raw) };
+    return { schema: 1, groups: out, screenshots: screenshots.sort((a, b) => a.ts - b.ts), screenshotRegions: screenGeometry(raw), screenshotTileRegions: screenTileGeometry(raw) };
   }
   function needEvidence(events) {
     const out = [];
@@ -240,6 +240,38 @@
       return [];
     const rows = (model.screenshotRegions ?? []).filter((r) => same(r) && r.pid === pid && r.pool === pool && r.backing === backing && r.width === width && r.height === height && [r.x, r.y, r.w, r.h].every(int) && r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.w <= width - r.x && r.h <= height - r.y);
     return rows.filter((r, i) => rows.findIndex((x) => x.x === r.x && x.y === r.y && x.w === r.w && x.h === r.h) === i);
+  }
+  var demandKey = (r) => JSON.stringify([r.pid, r.kind, r.decisionTs ?? r.ts, r.tile, r.layer, r.revision, r.kind === "drop" ? r.pool : null, r.kind === "drop" ? r.backing : null]);
+  var knownDemand = (r) => r && ["budget", "missing", "drop"].includes(r.kind) && [r.pid, r.decisionTs ?? r.ts, r.tile, r.layer, r.revision].every(int) && (r.kind !== "drop" || [r.pool, r.backing].every(int));
+  var validPixels = (r) => [r.width, r.height, r.x, r.y, r.w, r.h].every(int) && r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.w <= r.width - r.x && r.h <= r.height - r.y;
+  function screenTileGeometry(events) {
+    const regions = [];
+    for (const e of events) {
+      if (e.name !== "TileProvenance.ScreenshotTileRegion")
+        continue;
+      const a = args2(e);
+      if (a.coordinate_space !== "screenshot-pixels" || a.region_semantics !== "intended-tile-footprint" || ![a.capture_source_id, a.capture_frame_sequence, a.capture_ts].every(int) || a.capture_frame_sequence < 0)
+        continue;
+      const r = { sourceId: a.capture_source_id, frameSequence: a.capture_frame_sequence, ts: a.capture_ts, pid: a.producer_pid, kind: a.decision_kind, decisionTs: a.decision_ts, tile: a.tile_id, layer: a.layer_id, revision: a.content_revision, pool: a.pool_id, backing: a.backing_id, width: a.pixel_width, height: a.pixel_height, x: a.rect_x, y: a.rect_y, w: a.rect_w, h: a.rect_h, semantics: a.region_semantics };
+      if (!knownDemand(r) || !int(r.decisionTs) || !validPixels(r))
+        continue;
+      regions.push(r);
+      if (regions.length >= 20000)
+        break;
+    }
+    return regions;
+  }
+  function demandRegionsForScreenshot(model, shot, group, event, width, height) {
+    if (!shot || !group || !knownDemand(event) || event.pid !== group.pid || event.kind === "drop" && event.pool !== group.pool || ![shot.sourceId, shot.frameSequence, shot.ts, width, height].every(int) || width <= 0 || height <= 0)
+      return [];
+    const same = (s) => s.sourceId === shot.sourceId && s.frameSequence === shot.frameSequence && s.ts === shot.ts;
+    if (!Array.isArray(model.screenshots) || !Array.isArray(group.needEvents) || model.screenshots.filter(same).length !== 1)
+      return [];
+    const key = demandKey(event);
+    if ((group.needEvents ?? []).filter((e) => knownDemand(e) && demandKey(e) === key).length !== 1)
+      return [];
+    const matching = (Array.isArray(model.screenshotTileRegions) ? model.screenshotTileRegions : []).filter((r) => same(r) && knownDemand(r) && int(r.decisionTs) && demandKey(r) === key && r.semantics === "intended-tile-footprint" && r.width === width && r.height === height && validPixels(r));
+    return matching.filter((r, i) => matching.findIndex((x) => x.x === r.x && x.y === r.y && x.w === r.w && x.h === r.h) === i);
   }
   function ownerGeometry(raw, samples) {
     const summaries = new Map, records = new Map, out = new Map;
@@ -389,20 +421,32 @@
         const c = closest.captureContext;
         $("shotcontext").textContent = "Capture bitmap " + c.bitmap.join(" × ") + " · source size " + (c.sourceSize?.join(" × ") ?? "unknown") + " · visible origin " + c.visibleOrigin.join(", ") + " · geometry metadata only, not a tile join.";
       }
-      if (selected === null) {
-        $("shotgeometry").textContent = "Select a backing to check for exact screenshot-pixel geometry.";
+      if (!needPick && selected === null) {
+        $("shotgeometry").textContent = "Select a backing or demand event to check exact screenshot geometry.";
         return;
       }
-      const regions = regionsForScreenshot(model, closest, g.pid, g.pool, selected, img.naturalWidth, img.naturalHeight);
-      $("shotgeometry").textContent = regions.length ? regions.length + " recorded screenshot-pixel regions for backing #" + selected : "No exact screenshot-coordinate witness for backing #" + selected + "; no overlay inferred.";
-      for (const r of regions) {
-        const box = el(overlay, "div");
-        box.className = "shot-region";
-        box.style.left = 100 * r.x / r.width + "%";
-        box.style.top = 100 * r.y / r.height + "%";
-        box.style.width = 100 * r.w / r.width + "%";
-        box.style.height = 100 * r.h / r.height + "%";
+      const messages = [];
+      function paint(regions, kind) {
+        for (const r of regions) {
+          const box = el(overlay, "div");
+          box.className = "shot-region" + (kind === "tile" ? " shot-tile-region" : "");
+          box.style.left = 100 * r.x / r.width + "%";
+          box.style.top = 100 * r.y / r.height + "%";
+          box.style.width = 100 * r.w / r.width + "%";
+          box.style.height = 100 * r.h / r.height + "%";
+        }
       }
+      if (selected !== null) {
+        const regions = regionsForScreenshot(model, closest, g.pid, g.pool, selected, img.naturalWidth, img.naturalHeight);
+        paint(regions, "backing");
+        messages.push(regions.length ? regions.length + " recorded backing regions for #" + selected : "No exact screenshot-coordinate witness for backing #" + selected + "; no overlay inferred.");
+      }
+      if (needPick) {
+        const regions = demandRegionsForScreenshot(model, closest, g, needPick, img.naturalWidth, img.naturalHeight);
+        paint(regions, "tile");
+        messages.push(regions.length ? "Dashed gold: " + regions.length + " recorded intended footprint regions for tile " + needPick.tile + "; not proof it drew or caused blanking." : "No exact screenshot-coordinate witness for this demand event; no tile outline inferred.");
+      }
+      $("shotgeometry").textContent = messages.join(" ");
     };
     $("shot").onload = drawRegions;
     if ($("shot").complete)
@@ -428,6 +472,7 @@
     if (needPick?.kind === "drop" && $("search").value === String(needPick.backing))
       $("search").value = "";
     needPick = e;
+    selected = null;
     shotPick = null;
     $("time").value = Math.max(0, Math.round((e.ts - g.begin) / 1000));
     if (e.kind === "drop" && Number.isSafeInteger(e.backing)) {
@@ -551,6 +596,7 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
         sv(svg, "rect", { x: 0, y, width: 1000, height: 21, fill: selected === l.id ? "#263849" : "#141e28" });
       const label = sv(svg, "text", { x: 7, y: y + 13, class: "rowlabel", tabindex: 0, role: "button", "aria-label": "Backing " + l.id }, "#" + l.id + " · " + mm(l.maxBytes));
       const pick = () => {
+        needPick = null;
         selected = l.id;
         draw();
         $("detail").textContent = "Backing " + l.id + " · first observed " + ((l.first - g.begin) / 1000).toFixed(1) + " ms · last observed " + ((l.last - g.begin) / 1000).toFixed(1) + ` ms
@@ -590,16 +636,22 @@ Lifecycle events in window: ` + l.events.filter((e) => e.ts >= left && e.ts <= r
     draw();
   };
   $("zoom").onchange = draw;
-  $("search").oninput = draw;
+  $("search").oninput = () => {
+    needPick = null;
+    selected = null;
+    draw();
+  };
   $("liveonly").onchange = draw;
   $("first").onclick = () => {
     $("time").value = 0;
     shotPick = null;
+    needPick = null;
     draw();
   };
   $("last").onclick = () => {
     $("time").value = $("time").max;
     shotPick = null;
+    needPick = null;
     draw();
   };
   $("demo").onclick = () => mount(demo());

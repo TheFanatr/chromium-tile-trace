@@ -27,6 +27,7 @@ export function lifetimes(input){
   const a=args(e),s=samples.get(key(e,a));if(!s||!int(a.backing_id)||!int(a.bytes)||a.bytes<0||!states.has(a.state))continue;
   if(!s.rows.has(a.backing_id))s.rows.set(a.backing_id,{id:a.backing_id,bytes:a.bytes,state:a.state,resource:int(a.resource_id)?a.resource_id:null,content:int(a.content_id)?a.content_id:null});
  }
+ const needEvents=needEvidence(raw);
  const groups=new Map();for(const s of samples.values()){
   const k=JSON.stringify([s.pid,s.pool]);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s);
  }
@@ -53,7 +54,19 @@ export function lifetimes(input){
    last=s;
   }
   const begin=seq[0].ts,end=seq.at(-1).ts;
-  out.push({pid,pool,begin,end,samples:seq.map(({ts,id,exact,charged,hard,soft})=>({ts,id,exact,charged,hard,soft})),lanes:[...lanes.values()].sort((a,b)=>a.first-b.first||a.id-b.id),markers:markers.filter(m=>m.pid===pid&&m.ts>=begin&&m.ts<=end)});
+  out.push({pid,pool,begin,end,samples:seq.map(({ts,id,exact,charged,hard,soft})=>({ts,id,exact,charged,hard,soft})),lanes:[...lanes.values()].sort((a,b)=>a.first-b.first||a.id-b.id),markers:markers.filter(m=>m.pid===pid&&m.ts>=begin&&m.ts<=end),needEvents:needEvents.filter(e=>e.pid===pid&&e.ts>=begin&&e.ts<=end&&(e.kind!=="drop"||e.pool===pool))});
  }
  return {schema:1,groups:out,screenshots:screenshots.sort((a,b)=>a.ts-b.ts)};
+}
+
+export function needEvidence(events){
+ const out=[];
+ for(const e of events){
+  const a=args(e);
+  const kind=e.name==='TileProvenance.BackingBudgetBreak'&&a.needed_now===true?'budget':e.name==='TileProvenance.AllowProgressWithoutTile'&&a.required_for_draw===true?'missing':e.name==='TileLedger.TileDrop'&&a.ready===true?'drop':null;
+  if(!kind||!num(e.ts)||!int(e.pid))continue;
+  if(kind==='drop'&&(!int(a.pool_id)||!int(a.backing_id)))continue;
+  out.push({ts:e.ts,pid:e.pid,kind,tile:int(a.tile_id)?a.tile_id:null,layer:int(a.layer_id)?a.layer_id:null,revision:int(a.content_revision??a.tree_revision)?(a.content_revision??a.tree_revision):null,...(kind==='drop'?{pool:a.pool_id,backing:a.backing_id}:{})});
+ }
+ return out.sort((a,b)=>a.ts-b.ts);
 }

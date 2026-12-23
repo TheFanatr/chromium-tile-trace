@@ -42,6 +42,9 @@ Open the bundled `scrubbers/lifetime/index.html` directly. Load a local trace JS
 For a **new, explicitly authorized local Chromium trace**, turn on the stock Chromium DevTools Performance screenshot option, or include `disabled-by-default-devtools.screenshot` when recording the target tab via the existing DevTools tracing flow. The pinned Chromium implementation in `content/browser/devtools/protocol/tracing_handler.cc` starts its bounded DevTools video consumer only when that category is enabled and emits `Screenshot` events with snapshot, frame sequence, source ID and expected display time. The viewer uses the recorded screenshot-event timestamp; expected display time is an estimate, not proof of actual presentation. Keep screenshots off by default when tracing private pages; recorded images can contain visible personal data. The viewer never starts screen capture, contacts a target, uploads images or enables remote access. It only reads the trace you explicitly open. Old captures without Screenshot events can be paired locally with saved fixture PNGs using an explicit frame marker, labeled approximate.
 
 Rebuild the standalone lifetime HTML using `bun scrubbers/lifetime/bundle.mjs`. A private, previously generated local projection can also be bundled with `bun scrubbers/lifetime/bundle.mjs local-projection.json local-preview.html`; do not commit the resulting private HTML. The public checked-in bundle uses generated demo data only.
+### Tile demand tracks
+The lifetime viewer includes a synchronized track for budget breaks when a tile is needed now, progress permitted without a required-for-draw tile, and ready tile drops. Previous/Next jumps to an exact recorded event; a ready drop carries the exact producer/pool/backing ID and selects that backing. The two demand tracks are producer-level evidence, not a pool or backing attribution, and readiness at drop is not proof that it was still needed. No causal conclusion follows from juxtaposition alone. Older projections without these events show an empty track.
+
 ### Interpretation
 
 - A draw quad is not a backing texture; a visible rectangle intersection does not prove a resource was drawn.
@@ -57,7 +60,7 @@ bun test tests/paired.test.mjs tests/lifetimes.test.mjs scrubbers/owner/owner-le
 bun fixtures/generate-pair.mjs
 ```
 
-The project has no package-install step. The seven tests exercise generated ownership, duplicate/conflicting evidence, paired projection, local DOM interaction and script syntax. The paired viewer's example is generated; raw captures, screenshots, profiles and build artifacts are excluded. Viewer checks include generated DOM tests. A local replay of the retained synthetic 64 MiB trace also passed a native WebView2 wide/narrow visual pass; no new instrumented Chromium capture or full combined Chromium build is claimed.
+The project has no package-install step. The tests exercise generated ownership, duplicate/conflicting evidence, paired projection, local DOM interaction and script syntax. The paired viewer's example is generated; raw captures, screenshots, profiles and build artifacts are excluded. Viewer checks include generated DOM tests. A local replay of the retained synthetic 64 MiB trace also passed a native WebView2 wide/narrow visual pass; no new instrumented Chromium capture or full combined Chromium build is claimed.
 
 ## License and publication
 

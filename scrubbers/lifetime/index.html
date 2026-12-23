@@ -3,16 +3,21 @@
 <style>
 :root{color-scheme:dark;background:#10151d;color:#edf0f6;font:14px/1.45 system-ui}*{box-sizing:border-box}body{margin:0}main{padding:20px;max-width:1500px;margin:auto}h1{font-size:clamp(1.7rem,4vw,2.45rem);margin:.1em 0;letter-spacing:-.04em}p{margin:6px 0}.muted{color:#a6b5c4}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0}input,select,button{font:inherit;max-width:100%}input[type=range]{flex:1;min-width:140px;accent-color:#71dfd6}button,select{background:#192731;color:#f0f7fe;border:1px solid #516674;border-radius:3px;padding:7px}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #71dfd6;outline-offset:2px}.panel{min-width:0;border:1px solid #354553;background:#141e28;padding:12px;margin:12px 0}.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:16px}.scroll{min-width:0;max-height:560px;overflow:auto;border:1px solid #354553;background:#101820}svg{display:block;min-width:940px;width:100%;height:auto;font:11px system-ui}#memory{min-width:650px}#memorybox{min-width:0;max-width:100%;overflow:auto}.shot{max-width:100%;height:auto;border:1px solid #354553}.strip{display:flex;overflow:auto;gap:8px;margin-top:10px;padding-bottom:5px}.thumb{flex:0 0 118px;display:grid;gap:4px;text-align:left;padding:4px}.thumb img{width:108px;height:61px;object-fit:contain;background:#101820}.thumb[aria-pressed=true]{border:2px solid #71dfd6}.swatches{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}.swatches span:before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;background:var(--c)}#detail{white-space:pre-wrap;overflow-wrap:anywhere}.tick{fill:#a6b5c4}.rowlabel{fill:#e7ebf0}.selected{fill:#263849} @media(max-width:760px){main{padding:10px}.split{grid-template-columns:minmax(0,1fr)}}
 </style>
-<main><h1>Backing lifetimes</h1><p class="muted">Every row is one backing ID in a specific producer process and pool. Rectangles span consecutive verified census cuts, not inferred allocation events. Missing/invalid cuts, destruction or long gaps break the line. A dot is a single observed census. Release, return and destroy are distinct events.</p>
+<main><h1>Backing lifetimes</h1><p class="muted">Every row is one backing ID in a specific producer process and pool. Rectangles span consecutive verified census cuts, not inferred allocation events. Missing/invalid cuts, destruction or long gaps break the line. A dot is a single observed census. Pool residence and tile necessity are different. Release means the producer relinquishes a lease; busy means the backing remains charged until the compositor returns it. Neither proves that a tile is still required.</p>
 <div class="controls"><label>Local trace or projection <input id="file" type="file" accept=".json,.gz"></label><button id="demo">Generated example</button><label>Producer pool <select id="pool"></select></label><label>Window <select id="zoom"><option value="2">2 s</option><option value="5" selected>5 s</option><option value="full">Full trace</option></select></label></div><p id="status" role="status" class="muted"></p>
 <div class="controls"><button id="first">Start</button><input id="time" aria-label="Trace time" type="range" min="0" max="1" value="0" step="1"><output id="position"></output><button id="last">End</button></div>
 <div class="split"><section class="panel"><h2>Budget and charged backing</h2><div id="memorybox"><svg id="memory" viewBox="0 0 1000 170" role="img" aria-label="Backing memory and budget over time"></svg></div><div id="metrics" class="muted"></div></section><section class="panel"><h2>Screenshot in this window</h2><div id="shotinfo" class="muted">No screenshot event loaded.</div><img id="shot" class="shot" style="display:none" alt="Local traced viewport screenshot"><div id="strip" class="strip"></div></section></div>
-<section class="panel"><h2>Allocation waterfall</h2><div class="swatches"><span style="--c:#60aee5">In use</span><span style="--c:#ffae58">Released / busy</span><span style="--c:#708092">Unused</span><span style="--c:#f76e6e">Destroy</span><span style="--c:#b4e8af">Return</span><span style="--c:#fdd888">Release</span></div>
+<section class="panel" aria-labelledby="needHeading"><h2 id="needHeading">Tile demand and missing backing</h2>
+<p class="muted">Demand events belong to this producer's trace clock, not to a specific backing or necessarily this pool. Ready drops contain an exact pool/backing ID; readiness is not proof of current necessity. Click a mark to align the screenshot and memory cursor.</p>
+<div class="controls"><label>Jump by event <select id="eventkind"><option value="missing">Proceeded without required tile</option><option value="budget">Needed-now budget failure</option><option value="drop">Ready tile dropped</option><option value="all">Any evidence</option></select></label><button id="eventprev">Previous event</button><button id="eventnext">Next event</button><output id="needcount"></output></div>
+<div class="scroll"><svg id="needtracks" viewBox="0 0 1000 119" role="img" aria-label="Tile demand event timeline"></svg></div>
+<pre id="needdetail" class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere">Select an event. Exact timestamps and tile identity will appear here.</pre></section>
+<section class="panel"><h2>Allocation waterfall</h2><div class="swatches"><span style="--c:#60aee5">In use</span><span style="--c:#ffae58">Awaiting compositor return (busy)</span><span style="--c:#708092">Available in pool</span><span style="--c:#f76e6e">Destroy backing</span><span style="--c:#b4e8af">Compositor return</span><span style="--c:#fdd888">Producer releases lease</span></div>
 <div class="controls"><label>Filter backing ID <input id="search" type="search" placeholder="Backing ID"></label><label><input id="liveonly" type="checkbox"> Observed at cursor</label><output id="count"></output></div>
 <div class="scroll" id="lanebox"><svg id="lanes" role="img" aria-label="Backing identity waterfall"></svg></div><h3>Selected backing</h3><pre id="detail">Select a backing row.</pre></section>
 <p class="muted">Trace screenshot events use their recorded trace timestamp. Saved fixture PNGs use their matching page-frame marker, which is approximate and is not compositor presentation proof. Local only; the viewer makes no network calls.</p></main>
 <script id="preload" type="application/json">null</script><script>(() => {
-  // scrubbers/owner/owner-ledger.mjs
+  // chromium-tile-trace/scrubbers/owner/owner-ledger.mjs
   var args = (e) => e.args?.data ?? e.args ?? {};
   var key = (e, a) => JSON.stringify([e.pid, a.pool_id, a.sample_id]);
   var categories = ["differentScale", "currentOutside", "currentVisible", "unknown", "releasedBusy", "unused"];
@@ -102,7 +107,7 @@
     }).sort((x, y) => x.ts - y.ts);
   }
 
-  // scrubbers/lifetime/lifetimes.mjs
+  // chromium-tile-trace/scrubbers/lifetime/lifetimes.mjs
   var args2 = (e) => e?.args?.data ?? e?.args ?? {};
   var int = Number.isSafeInteger;
   var num = (x) => typeof x === "number" && Number.isFinite(x);
@@ -145,6 +150,7 @@
         if (!s.rows.has(a.backing_id))
           s.rows.set(a.backing_id, { id: a.backing_id, bytes: a.bytes, state: a.state, resource: int(a.resource_id) ? a.resource_id : null, content: int(a.content_id) ? a.content_id : null });
       }
+    const needEvents = needEvidence(raw);
     const groups = new Map;
     for (const s of samples.values()) {
       const k = JSON.stringify([s.pid, s.pool]);
@@ -187,12 +193,25 @@
         last = s;
       }
       const begin = seq[0].ts, end = seq.at(-1).ts;
-      out.push({ pid, pool, begin, end, samples: seq.map(({ ts, id, exact, charged, hard, soft }) => ({ ts, id, exact, charged, hard, soft })), lanes: [...lanes.values()].sort((a, b) => a.first - b.first || a.id - b.id), markers: markers.filter((m) => m.pid === pid && m.ts >= begin && m.ts <= end) });
+      out.push({ pid, pool, begin, end, samples: seq.map(({ ts, id, exact, charged, hard, soft }) => ({ ts, id, exact, charged, hard, soft })), lanes: [...lanes.values()].sort((a, b) => a.first - b.first || a.id - b.id), markers: markers.filter((m) => m.pid === pid && m.ts >= begin && m.ts <= end), needEvents: needEvents.filter((e) => e.pid === pid && e.ts >= begin && e.ts <= end && (e.kind !== "drop" || e.pool === pool)) });
     }
     return { schema: 1, groups: out, screenshots: screenshots.sort((a, b) => a.ts - b.ts) };
   }
+  function needEvidence(events) {
+    const out = [];
+    for (const e of events) {
+      const a = args2(e);
+      const kind = e.name === "TileProvenance.BackingBudgetBreak" && a.needed_now === true ? "budget" : e.name === "TileProvenance.AllowProgressWithoutTile" && a.required_for_draw === true ? "missing" : e.name === "TileLedger.TileDrop" && a.ready === true ? "drop" : null;
+      if (!kind || !num(e.ts) || !int(e.pid))
+        continue;
+      if (kind === "drop" && (!int(a.pool_id) || !int(a.backing_id)))
+        continue;
+      out.push({ ts: e.ts, pid: e.pid, kind, tile: int(a.tile_id) ? a.tile_id : null, layer: int(a.layer_id) ? a.layer_id : null, revision: int(a.content_revision ?? a.tree_revision) ? a.content_revision ?? a.tree_revision : null, ...kind === "drop" ? { pool: a.pool_id, backing: a.backing_id } : {} });
+    }
+    return out.sort((a, b) => a.ts - b.ts);
+  }
 
-  // scrubbers/lifetime/app.mjs
+  // chromium-tile-trace/scrubbers/lifetime/app.mjs
   var $ = (id) => document.getElementById(id);
   var ns = "http://www.w3.org/2000/svg";
   var mm = (n) => Number.isFinite(n) ? (n / 1048576).toFixed(2) + " MiB" : "unknown";
@@ -217,6 +236,7 @@
   var model = null;
   var selected = null;
   var shotPick = null;
+  var needPick = null;
   function demo() {
     const p = 1, k = -7;
     const E = (name, t, id, rest) => ({ name: "TileLedger." + name, pid: p, ts: t, args: { pool_id: k, sample_id: id, ...rest } });
@@ -255,6 +275,7 @@
       return;
     selected = null;
     shotPick = null;
+    needPick = null;
     $("time").max = Math.max(1, Math.ceil((g.end - g.begin) / 1000));
     const target = g.markers.find((x) => x.frame === 47)?.ts ?? g.begin;
     $("time").value = Math.round((target - g.begin) / 1000);
@@ -288,6 +309,59 @@
       };
     }
   }
+  var needTypes = [["missing", "Required tile missing", "#ff5d96"], ["budget", "Required now: budget blocked", "#f0dd77"], ["drop", "Ready tile dropped", "#b9a5ff"]];
+  var needEvents = (g) => (g.needEvents ?? []).filter((e) => Number.isFinite(e.ts) && e.pid === g.pid && needTypes.some((x) => x[0] === e.kind) && (e.kind !== "drop" || e.pool === g.pool));
+  function goNeed(e, g) {
+    if (needPick?.kind === "drop" && $("search").value === String(needPick.backing))
+      $("search").value = "";
+    needPick = e;
+    shotPick = null;
+    $("time").value = Math.max(0, Math.round((e.ts - g.begin) / 1000));
+    if (e.kind === "drop" && Number.isSafeInteger(e.backing)) {
+      selected = e.backing;
+      $("search").value = String(e.backing);
+    }
+    draw();
+  }
+  function drawNeed(g, t, left, right, x, cursor) {
+    const all = needEvents(g), inView = all.filter((e) => e.ts >= left && e.ts <= right), svg = $("needtracks");
+    svg.replaceChildren();
+    for (let i = 0;i <= 4; i++) {
+      const at = left + (right - left) * i / 4;
+      sv(svg, "line", { x1: x(at), x2: x(at), y1: 19, y2: 114, stroke: "#354553" });
+      sv(svg, "text", { x: x(at), y: 12, class: "tick", "text-anchor": "middle" }, ((at - g.begin) / 1000).toFixed(0) + " ms");
+    }
+    needTypes.forEach(([k, label, c], i) => {
+      const y = 33 + i * 30, cur = inView.filter((e) => e.kind === k), total = all.filter((e) => e.kind === k).length;
+      sv(svg, "text", { x: 5, y: y + 3, class: "rowlabel" }, label + " · " + total);
+      sv(svg, "line", { x1: 180, x2: 980, y1: y, y2: y, stroke: "#354553" });
+      for (const e of cur) {
+        const dot = sv(svg, "circle", { cx: x(e.ts), cy: y, r: needPick === e ? 5 : 2.8, fill: c, stroke: needPick === e ? "white" : "none", "stroke-width": 1.5 });
+        sv(dot, "title", {}, label + " · tile " + e.tile + " · " + ((e.ts - g.begin) / 1000).toFixed(3) + " ms");
+        dot.onclick = () => goNeed(e, g);
+      }
+    });
+    sv(svg, "line", { x1: cursor, x2: cursor, y1: 18, y2: 114, stroke: "#fff", "pointer-events": "none" });
+    $("needcount").textContent = inView.length + " events in window · " + all.length + " in producer/pool view";
+    $("needdetail").textContent = needPick ? needTypes.find((x) => x[0] === needPick.kind)[1] + " · tile " + needPick.tile + " · layer " + needPick.layer + " · revision " + needPick.revision + " · " + ((needPick.ts - g.begin) / 1000).toFixed(3) + " ms" + (needPick.kind === "drop" ? " · exact backing #" + needPick.backing + " (ready at drop, not proved required)" : " · producer-level evidence; no exact backing attribution") : "Select an event or use Previous/Next. The producer-level demand tracks are not a proof of backing eviction causality.";
+  }
+  function stepNeed(dir) {
+    const g = model.groups[+$("pool").value];
+    if (!g)
+      return;
+    const k = $("eventkind").value, rows = needEvents(g).filter((e) => k === "all" || e.kind === k);
+    if (!rows.length) {
+      $("needdetail").textContent = "No matching events in this trace.";
+      return;
+    }
+    const at = needPick && rows.includes(needPick) ? rows.indexOf(needPick) : -1, t = me(g);
+    let e = at >= 0 ? rows[at + dir] : dir > 0 ? rows.find((e) => e.ts > t) : rows.filter((e) => e.ts < t).at(-1);
+    if (!e)
+      e = dir > 0 ? rows[0] : rows.at(-1);
+    goNeed(e, g);
+  }
+  $("eventprev").onclick = () => stepNeed(-1);
+  $("eventnext").onclick = () => stepNeed(1);
   function draw() {
     const g = model.groups[+$("pool").value];
     if (!g)
@@ -318,6 +392,7 @@
     const sample = g.samples.filter((s) => s.ts <= t).at(-1);
     $("metrics").textContent = sample?.exact ? "Charged " + mm(sample.charged) + " · Hard " + mm(sample.hard) + " · Soft " + mm(sample.soft) + " · headroom " + (Number.isFinite(sample.hard) && Number.isFinite(sample.charged) ? mm(sample.hard - sample.charged) : "unknown") : "No exact current sample";
     showImage(g, t);
+    drawNeed(g, t, left, right, x, cursor);
     const filter = $("search").value.trim(), only = $("liveonly").checked;
     let lanes = g.lanes.filter((l) => String(l.id).includes(filter) && l.last >= left && l.first <= right && (!only || l.segments.some((s) => s.from <= t && s.to >= t)));
     $("count").textContent = lanes.length + " of " + g.lanes.length + " backings";
@@ -375,6 +450,7 @@ Lifecycle events in window: ` + l.events.filter((e) => e.ts >= left && e.ts <= r
   $("pool").onchange = selectGroup;
   $("time").oninput = () => {
     shotPick = null;
+    needPick = null;
     draw();
   };
   $("zoom").onchange = draw;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lifetimes} from '../scrubbers/lifetime/lifetimes.mjs';
+import {lifetimes,needEvidence} from '../scrubbers/lifetime/lifetimes.mjs';
 import {project} from '../scrubbers/paired/project-pair.mjs';
 const E=(name,t,id,a={},pid=10,pool=-5)=>({name:'TileLedger.'+name,pid,ts:t,args:{pool_id:pool,sample_id:id,...a}});
 function sample(t,id,backings,pid=10,pool=-5){
@@ -24,4 +24,23 @@ test('invalid sample, omission and long gap never create a continuous rectangle'
 test('opt-in screenshot event timestamp retained locally; no bogus MIME inferred',()=>{
  const e=[...sample(0,1,[[1,'in-use',8]]),{name:'Screenshot',pid:1,ts:30000,args:{snapshot:'iVBORw0KGgo=',frame_sequence:9,expected_display_time:123}},{name:'Screenshot',pid:1,ts:30001,args:{snapshot:'not-a-png'}}];
  const m=lifetimes(e);assert.equal(m.screenshots.length,1);assert.equal(m.screenshots[0].ts,30000);assert.equal(m.screenshots[0].expectedDisplayTime,123);assert.equal(m.screenshots[0].frameSequence,9);assert(m.screenshots[0].source.includes('estimate'));
+});
+
+test('demand stays producer-level; drops stay exact pool/backing observations',()=>{
+ const D=(name,t,args,pid=10)=>({name,pid,ts:t,args});
+ const events=[...sample(0,1,[[7,'in-use',4]]),...sample(100000,2,[[7,'in-use',4]]),
+ D('TileProvenance.BackingBudgetBreak',20000,{needed_now:true,tile_id:9,layer_id:2,content_revision:5}),
+ D('TileProvenance.BackingBudgetBreak',21000,{needed_now:false,tile_id:99}),
+ D('TileProvenance.AllowProgressWithoutTile',30000,{required_for_draw:true,tile_id:9}),
+ D('TileProvenance.AllowProgressWithoutTile',31000,{required_for_draw:false,tile_id:99}),
+ D('TileLedger.TileDrop',40000,{ready:true,pool_id:-5,backing_id:7,tile_id:9}),
+ D('TileLedger.TileDrop',41000,{ready:true,pool_id:8,backing_id:7,tile_id:99}),
+ D('TileLedger.TileDrop',42000,{ready:true,pool_id:-5}),
+ D('TileProvenance.BackingBudgetBreak',50000,{needed_now:true,tile_id:99},12)];
+ const ev=needEvidence(events),g=lifetimes(events).groups[0];
+ assert.equal(ev.length,5);
+ assert.deepEqual(g.needEvents.map(e=>e.kind),['budget','missing','drop']);
+ assert.equal(g.needEvents[0].backing,undefined);
+ assert.equal(g.needEvents[1].pool,undefined);
+ assert.equal(g.needEvents[2].backing,7);assert.equal(g.needEvents[2].pool,-5);
 });

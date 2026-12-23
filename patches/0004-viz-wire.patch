@@ -1,0 +1,122 @@
+diff --git a/cc/layers/tile_display_layer_impl.cc b/cc/layers/tile_display_layer_impl.cc
+--- a/cc/layers/tile_display_layer_impl.cc
++++ b/cc/layers/tile_display_layer_impl.cc
+@@ -235,6 +235,21 @@
+       "scale", iter.CurrentTiling() ? iter.CurrentTiling()->contents_scale_key() : 0,
+       "selected_tile", *iter != nullptr,
+       "transform", quad->shared_quad_state->quad_to_target_transform.ToString());
++  if (quad->material == viz::DrawQuad::Material::kSolidColor) {
++    const auto* tile = *iter;
++    const auto index = iter.CurrentTileIndexForTracing();
++    const auto* missing = tile ? std::get_if<NoContents>(&tile->contents()) : nullptr;
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.VizSolidCoverage",
++        "host_id", layer_tree_impl()->host_impl()->id(), "layer_id", id(),
++        "tree_revision", layer_tree_impl()->source_frame_number(), "scale",
++        iter.CurrentTiling() ? iter.CurrentTiling()->contents_scale_key() : 0,
++        "column", index ? index->i : -1, "row", index ? index->j : -1,
++        "missing_reason", missing ? static_cast<int>(missing->reason) : -1,
++        "selected_tile", tile != nullptr, "rect_x", quad->visible_rect.x(),
++        "rect_y", quad->visible_rect.y(), "rect_w", quad->visible_rect.width(),
++        "rect_h", quad->visible_rect.height());
++  }
+ }
+ 
+ void TileDisplayLayerImpl::DiscardResource(viz::ResourceId resource) {
+diff --git a/cc/mojo_embedder/viz_layer_context.cc b/cc/mojo_embedder/viz_layer_context.cc
+--- a/cc/mojo_embedder/viz_layer_context.cc
++++ b/cc/mojo_embedder/viz_layer_context.cc
+@@ -20,6 +20,7 @@
+ #include "base/notreached.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "base/time/time.h"
++#include "base/trace_event/typed_macros.h"
+ #include "cc/animation/animation.h"
+ #include "cc/animation/animation_host.h"
+ #include "cc/animation/animation_timeline.h"
+@@ -654,6 +655,9 @@
+     gpu::SharedImageInterface* shared_image_interface) {
+   // Handle the case where the tiling no longer exists (deleted).
+   if (!tiling) {
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileLedger.ProducerTilingDelete", "layer_id",
++                        layer.id(), "scale", scale_key);
+     auto deleted_tiling = viz::mojom::Tiling::New();
+     deleted_tiling->layer_id = layer.id();
+     deleted_tiling->scale_key = scale_key;
+@@ -670,6 +674,19 @@
+       if (auto wire_tile =
+               SerializeTile(*tile, resource_provider, shared_image_interface,
+                             index.update_damage)) {
++        const auto& contents = *wire_tile->contents;
++        TRACE_EVENT_INSTANT(
++            "disabled-by-default-cc.debug", "TileLedger.ProducerWireTile",
++            "layer_id", layer.id(), "tile_id", tile->id(),
++            "content_revision", tile->source_frame_number(), "scale", scale_key,
++            "column", wire_tile->column_index, "row", wire_tile->row_index,
++            "wire_tag", static_cast<int>(contents.which()), "missing_reason",
++            contents.is_missing_reason()
++                ? static_cast<int>(contents.get_missing_reason())
++                : -1,
++            "has_backing", tile->draw_info().has_resource(), "ready_backing",
++            tile->draw_info().has_resource() &&
++                tile->draw_info().is_resource_ready_to_draw());
+         wire_tiles.push_back(std::move(wire_tile));
+       }
+     } else {
+@@ -687,6 +704,10 @@
+       deleted_tile->update_damage = false;
+       deleted_tile->contents = viz::mojom::TileContents::NewMissingReason(
+           mojom::MissingTileReason::kTileDeleted);
++      TRACE_EVENT_INSTANT(
++          "disabled-by-default-cc.debug", "TileLedger.ProducerTileDelete",
++          "layer_id", layer.id(), "scale", scale_key, "column", index.i,
++          "row", index.j);
+       wire_tiles.push_back(std::move(deleted_tile));
+     }
+   }
+diff --git a/cc/tiles/tiling_set_coverage_iterator.h b/cc/tiles/tiling_set_coverage_iterator.h
+--- a/cc/tiles/tiling_set_coverage_iterator.h
++++ b/cc/tiles/tiling_set_coverage_iterator.h
+@@ -92,6 +92,13 @@
+   }
+   Tile* operator->() const { return **this; }
+ 
++  std::optional<TileIndex> CurrentTileIndexForTracing() const {
++    if (!tiling_iter_.IsValid()) {
++      return std::nullopt;
++    }
++    return tiling_iter_.index();
++  }
++
+   // The current output rectangle in pre-scaled coverage space. This is always
+   // meaningful as long as IsValid() is true, even if there is no
+   // CurrentTiling() or tile to cover the rect. Geometry rects across all
+diff --git a/components/viz/service/layers/layer_context_impl.cc b/components/viz/service/layers/layer_context_impl.cc
+--- a/components/viz/service/layers/layer_context_impl.cc
++++ b/components/viz/service/layers/layer_context_impl.cc
+@@ -1301,6 +1301,9 @@
+     cc::TileDisplayLayerImpl& layer,
+     mojom::Tiling& wire) {
+   if (wire.is_deleted) {
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileLedger.VizTilingDelete", "host_id", host_impl->id(),
++                        "layer_id", layer.id(), "scale", wire.scale_key);
+     layer.RemoveTiling(wire.scale_key);
+     return base::ok();
+   }
+@@ -1341,6 +1344,14 @@
+         cc::TileIndex{base::saturated_cast<int>(wire_tile->column_index),
+                       base::saturated_cast<int>(wire_tile->row_index)},
+         std::move(contents), wire_tile->update_damage);
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.VizWireTileApplied",
++        "host_id", host_impl->id(), "layer_id", layer.id(), "scale", scale_key,
++        "column", wire_tile->column_index, "row", wire_tile->row_index,
++        "wire_tag", static_cast<int>(wire_tile->contents->which()),
++        "missing_reason", wire_tile->contents->is_missing_reason()
++                              ? static_cast<int>(wire_tile->contents->get_missing_reason())
++                              : -1);
+   }
+   if (tiling.tiles().empty()) {
+     layer.RemoveTiling(tiling.contents_scale_key());

@@ -1,0 +1,214 @@
+{
+  "schema": 1,
+  "cfg": [
+    [
+      "releasedBusy",
+      "Released, still compositor-busy",
+      "#ee965b"
+    ],
+    [
+      "differentScale",
+      "In use at another scale",
+      "#a49afa"
+    ],
+    [
+      "currentOutside",
+      "Current scale, outside visible rect",
+      "#54c7cc"
+    ],
+    [
+      "unknown",
+      "Other in use; ownership or draw status unproven",
+      "#9db0c5"
+    ],
+    [
+      "unused",
+      "Idle pool (not charged)",
+      "#415369"
+    ]
+  ],
+  "data": [
+    {
+      "cap": 64,
+      "pid": 10,
+      "anchor": 1500000,
+      "pools": [
+        [
+          2,
+          2
+        ]
+      ],
+      "rows": [
+        {
+          "ms": -500,
+          "id": 1,
+          "pool": 2,
+          "charged": 34603008,
+          "bytes": {
+            "releasedBusy": 9437184,
+            "differentScale": 2097152,
+            "currentOutside": 3145728,
+            "unknown": 19922944,
+            "unused": 4194304
+          },
+          "intersects": 5242880,
+          "busyDetail": {
+            "count": 1,
+            "omitted": 0,
+            "rows": [
+              {
+                "id": 6,
+                "resource": 106,
+                "bytes": 9437184,
+                "releaseMs": -100,
+                "returnMs": 200
+              }
+            ]
+          }
+        },
+        {
+          "ms": 500,
+          "id": 2,
+          "pool": 2,
+          "charged": 6291456,
+          "bytes": {
+            "releasedBusy": 2097152,
+            "differentScale": 0,
+            "currentOutside": 0,
+            "unknown": 4194304,
+            "unused": 0
+          },
+          "intersects": 0,
+          "busyDetail": {
+            "count": 1,
+            "omitted": 0,
+            "rows": [
+              {
+                "id": 2,
+                "resource": 102,
+                "bytes": 2097152,
+                "releaseMs": null,
+                "returnMs": null
+              }
+            ]
+          }
+        }
+      ],
+      "frame": null,
+      "focus": "explicit marker",
+      "metrics": {
+        "TileLedger.Sample": 2,
+        "TileLedger.Resource": 10,
+        "TileLedger.SampleTileOwner": 9,
+        "TileLedger.SampleOwners": 1,
+        "TileLedger.Release": 1,
+        "TileLedger.Return": 1,
+        "TileLedger.VizQuad": 1
+      },
+      "trace": "generated low-budget example",
+      "draw": [
+        {
+          "scope": [
+            1010,
+            1,
+            3,
+            5
+          ],
+          "count": 1
+        }
+      ],
+      "unverifiedCuts": 0
+    },
+    {
+      "cap": 512,
+      "pid": 20,
+      "anchor": 1500000,
+      "pools": [
+        [
+          2,
+          2
+        ]
+      ],
+      "rows": [
+        {
+          "ms": -500,
+          "id": 1,
+          "pool": 2,
+          "charged": 69206016,
+          "bytes": {
+            "releasedBusy": 18874368,
+            "differentScale": 4194304,
+            "currentOutside": 6291456,
+            "unknown": 39845888,
+            "unused": 8388608
+          },
+          "intersects": 10485760,
+          "busyDetail": {
+            "count": 1,
+            "omitted": 0,
+            "rows": [
+              {
+                "id": 6,
+                "resource": 106,
+                "bytes": 18874368,
+                "releaseMs": -100,
+                "returnMs": 200
+              }
+            ]
+          }
+        },
+        {
+          "ms": 500,
+          "id": 2,
+          "pool": 2,
+          "charged": 12582912,
+          "bytes": {
+            "releasedBusy": 4194304,
+            "differentScale": 0,
+            "currentOutside": 0,
+            "unknown": 8388608,
+            "unused": 0
+          },
+          "intersects": 0,
+          "busyDetail": {
+            "count": 1,
+            "omitted": 0,
+            "rows": [
+              {
+                "id": 2,
+                "resource": 102,
+                "bytes": 4194304,
+                "releaseMs": null,
+                "returnMs": null
+              }
+            ]
+          }
+        }
+      ],
+      "frame": null,
+      "focus": "explicit marker",
+      "metrics": {
+        "TileLedger.Sample": 2,
+        "TileLedger.Resource": 10,
+        "TileLedger.SampleTileOwner": 9,
+        "TileLedger.SampleOwners": 1,
+        "TileLedger.Release": 1,
+        "TileLedger.Return": 1,
+        "TileLedger.VizQuad": 1
+      },
+      "trace": "generated high-budget example",
+      "draw": [
+        {
+          "scope": [
+            1020,
+            1,
+            3,
+            5
+          ],
+          "count": 1
+        }
+      ],
+      "unverifiedCuts": 0
+    }
+  ]
+}

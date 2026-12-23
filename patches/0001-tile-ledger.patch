@@ -1,0 +1,536 @@
+diff --git a/cc/layers/picture_layer_impl.cc b/cc/layers/picture_layer_impl.cc
+--- a/cc/layers/picture_layer_impl.cc
++++ b/cc/layers/picture_layer_impl.cc
+@@ -19,6 +19,7 @@
+ #include "base/system/sys_info.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/traced_value.h"
++#include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+ #include "cc/base/features.h"
+ #include "cc/base/math_util.h"
+@@ -280,6 +281,16 @@
+     viz::DrawQuad* quad,
+     const TilingSetCoverageIterator<PictureLayerTiling>& iter) {
+   ValidateQuadResources(quad);
++  auto* tile = *iter;
++  TRACE_EVENT_INSTANT(
++      "disabled-by-default-cc.debug", "TileLedger.Quad", "layer_id", id(),
++      "tile_id", tile ? tile->id() : 0, "tree_revision",
++      layer_tree_impl()->source_frame_number(), "resource_id",
++      quad->resource_id.GetUnsafeValue(), "kind", static_cast<int>(quad->material),
++      "rect_x", quad->visible_rect.x(), "rect_y", quad->visible_rect.y(),
++      "rect_w", quad->visible_rect.width(), "rect_h", quad->visible_rect.height(),
++      "scale", iter.CurrentTiling() ? iter.CurrentTiling()->contents_scale_key() : 0,
++      "oom", tile && tile->draw_info().mode() == TileDrawInfo::OOM_MODE);
+ }
+ 
+ void PictureLayerImpl::WillProcessReadyToDrawTile(
+diff --git a/cc/layers/tile_display_layer_impl.cc b/cc/layers/tile_display_layer_impl.cc
+--- a/cc/layers/tile_display_layer_impl.cc
++++ b/cc/layers/tile_display_layer_impl.cc
+@@ -12,6 +12,7 @@
+ #include "base/check.h"
+ #include "base/logging.h"
+ #include "base/notreached.h"
++#include "base/trace_event/trace_event.h"
+ #include "cc/base/math_util.h"
+ #include "cc/layers/append_quads_data.h"
+ #include "cc/trees/layer_tree_impl.h"
+@@ -221,7 +222,25 @@
+   UnionWithExistingDamage(damage_rect);
+ }
+ 
++void TileDisplayLayerImpl::DidAppendQuad(
++    viz::DrawQuad* quad,
++    const TilingSetCoverageIterator<TileDisplayLayerTiling>& iter) {
++  TRACE_EVENT_INSTANT(
++      "disabled-by-default-cc.debug", "TileLedger.VizQuad", "host_id",
++      layer_tree_impl()->host_impl()->id(), "layer_id", id(), "tree_revision",
++      layer_tree_impl()->source_frame_number(), "resource_id",
++      quad->resource_id.GetUnsafeValue(), "kind", static_cast<int>(quad->material),
++      "rect_x", quad->visible_rect.x(), "rect_y", quad->visible_rect.y(),
++      "rect_w", quad->visible_rect.width(), "rect_h", quad->visible_rect.height(),
++      "scale", iter.CurrentTiling() ? iter.CurrentTiling()->contents_scale_key() : 0,
++      "selected_tile", *iter != nullptr,
++      "transform", quad->shared_quad_state->quad_to_target_transform.ToString());
++}
++
+ void TileDisplayLayerImpl::DiscardResource(viz::ResourceId resource) {
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.VizDiscard",
++                      "host_id", layer_tree_impl()->host_impl()->id(), "layer_id",
++                      id(), "resource_id", resource.GetUnsafeValue());
+   layer_tree_impl()->host_impl()->resource_provider()->RemoveImportedResource(
+       std::move(resource));
+ }
+diff --git a/cc/layers/tile_display_layer_impl.h b/cc/layers/tile_display_layer_impl.h
+--- a/cc/layers/tile_display_layer_impl.h
++++ b/cc/layers/tile_display_layer_impl.h
+@@ -247,6 +247,9 @@
+   TilingResolution GetTilingResolutionForDebugBorders(
+       const TileDisplayLayerTiling* tiling) const override;
+   bool ComputeCheckerboardedNeedsRecord() override;
++  void DidAppendQuad(
++      viz::DrawQuad* quad,
++      const TilingSetCoverageIterator<TileDisplayLayerTiling>& iter) override;
+ 
+   bool is_directly_composited_image_ = false;
+   bool has_animated_image_update_rect_ = false;
+diff --git a/cc/resources/resource_pool.cc b/cc/resources/resource_pool.cc
+--- a/cc/resources/resource_pool.cc
++++ b/cc/resources/resource_pool.cc
+@@ -24,6 +24,7 @@
+ #include "base/time/default_tick_clock.h"
+ #include "base/trace_event/memory_dump_manager.h"
+ #include "base/trace_event/trace_id_helper.h"
++#include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+ #include "cc/base/container_util.h"
+ #include "cc/base/features.h"
+@@ -458,6 +459,10 @@
+   CHECK(busy_it != busy_resources_.end());
+ 
+   PoolResource* resource = busy_it->get();
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.Return",
++                      "pool_id", tracing_id_, "backing_id", resource->unique_id(),
++                      "resource_id", resource->resource_id().GetUnsafeValue(),
++                      "bytes", resource->memory_usage(), "lost", lost);
+   resource->set_state(PoolResource::kUnused);
+   if (lost || evict_busy_resources_when_unused_ || resource->avoid_reuse()) {
+     DeleteResource(std::move(*busy_it));
+@@ -573,6 +578,12 @@
+   // Save the ResourceId since the |pool_resource| can be deleted in the next
+   // step.
+   viz::ResourceId resource_id = pool_resource->resource_id();
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.Release",
++                      "pool_id", tracing_id_, "backing_id",
++                      pool_resource->unique_id(), "resource_id",
++                      resource_id.GetUnsafeValue(), "bytes",
++                      pool_resource->memory_usage(), "exported",
++                      static_cast<bool>(resource_id));
+ 
+   // Transfer resource to |unused_resources_| or |busy_resources_|, depending if
+   // it was exported to the ResourceProvider via PrepareForExport(). If not,
+@@ -647,6 +658,10 @@
+ }
+ 
+ void ResourcePool::DeleteResource(std::unique_ptr<PoolResource> resource) {
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.Destroy",
++                      "pool_id", tracing_id_, "backing_id", resource->unique_id(),
++                      "resource_id", resource->resource_id().GetUnsafeValue(),
++                      "bytes", resource->memory_usage());
+   DCHECK_GE(total_memory_usage_bytes_, resource->memory_usage());
+   total_memory_usage_bytes_ -= resource->memory_usage();
+   --total_resource_count_;
+@@ -747,6 +762,57 @@
+   if (context_provider_) {
+     // Flush any raster + shared image work.
+     context_provider_->ContextSupport()->FlushPendingWork();
++  }
++}
++
++void ResourcePool::TraceTileLedger(const char* reason,
++                                   size_t hard_bytes,
++                                   size_t soft_bytes,
++                                   int64_t estimated_bytes,
++                                   int64_t requested_bytes,
++                                   uint64_t tile_id) const {
++  bool enabled = false;
++  TRACE_EVENT_CATEGORY_GROUP_ENABLED("disabled-by-default-cc.debug", &enabled);
++  if (!enabled) {
++    return;
++  }
++
++  static base::AtomicSequenceNumber next_sample;
++  const int sample_id = next_sample.GetNext();
++  constexpr size_t kMaxRows = 2048;
++  const size_t count =
++      in_use_resources_.size() + busy_resources_.size() + unused_resources_.size();
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.Sample",
++                      "sample_id", sample_id, "pool_id", tracing_id_,
++                      "reason", perfetto::StaticString(reason),
++                      "charged_bytes", memory_usage_bytes(), "total_bytes",
++                      total_memory_usage_bytes_, "hard_bytes", hard_bytes,
++                      "soft_bytes", soft_bytes, "estimated_bytes", estimated_bytes,
++                      "requested_bytes", requested_bytes, "tile_id", tile_id,
++                      "in_use_count", in_use_resources_.size(), "busy_count",
++                      busy_resources_.size(), "unused_count",
++                      unused_resources_.size(), "truncated", count > kMaxRows);
++  size_t rows = 0;
++  const auto emit = [&](const PoolResource& r, const char* state) {
++    if (rows++ >= kMaxRows) {
++      return;
++    }
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.Resource",
++                        "sample_id", sample_id, "pool_id", tracing_id_,
++                        "backing_id", r.unique_id(), "resource_id",
++                        r.resource_id().GetUnsafeValue(), "content_id",
++                        r.content_id(), "state", perfetto::StaticString(state),
++                        "bytes", r.memory_usage(), "width", r.size().width(),
++                        "height", r.size().height());
++  };
++  for (const auto& it : in_use_resources_) {
++    emit(*it.second, "in-use");
++  }
++  for (const auto& resource : busy_resources_) {
++    emit(*resource, "busy");
++  }
++  for (const auto& resource : unused_resources_) {
++    emit(*resource, "unused");
+   }
+ }
+ 
+diff --git a/cc/resources/resource_pool.h b/cc/resources/resource_pool.h
+--- a/cc/resources/resource_pool.h
++++ b/cc/resources/resource_pool.h
+@@ -316,6 +316,13 @@
+ 
+   // Overrides internal clock for testing purposes.
+   void SetClockForTesting(const base::TickClock* clock) { clock_ = clock; }
++  void TraceTileLedger(const char* reason,
++                       size_t hard_bytes,
++                       size_t soft_bytes,
++                       int64_t estimated_bytes,
++                       int64_t requested_bytes,
++                       uint64_t tile_id) const;
++
+   int tracing_id() const { return tracing_id_; }
+ 
+  private:
+diff --git a/cc/tiles/tile_manager.cc b/cc/tiles/tile_manager.cc
+--- a/cc/tiles/tile_manager.cc
++++ b/cc/tiles/tile_manager.cc
+@@ -859,6 +859,12 @@
+       break;
+ 
+     Tile* tile = eviction_priority_queue->Top().tile();
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.HardLimitEviction",
++                        "tile_id", tile->id(),
++                        "layer_id", tile->layer_id(),
++                        "content_revision", tile->source_frame_number(),
++                        "was_ready", tile->draw_info().IsReadyToDraw());
+     *usage -= MemoryUsage::FromTile(tile);
+     *freed_required_for_draw_tile |=
+         FreeResourcesForTileAndNotifyClientIfTileWasReadyToDraw(tile);
+@@ -886,6 +892,12 @@
+       break;
+ 
+     Tile* tile = prioritized_tile.tile();
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.PriorityEviction",
++                        "tile_id", tile->id(),
++                        "layer_id", tile->layer_id(),
++                        "content_revision", tile->source_frame_number(),
++                        "was_ready", tile->draw_info().IsReadyToDraw());
+     *usage -= MemoryUsage::FromTile(tile);
+     *freed_required_for_draw_tile |=
+         FreeResourcesForTileAndNotifyClientIfTileWasReadyToDraw(tile);
+@@ -928,6 +940,10 @@
+                                 global_state_.num_resources_limit);
+   MemoryUsage memory_usage(resource_pool_->memory_usage_bytes(),
+                            resource_pool_->resource_count());
++  resource_pool_->TraceTileLedger("assignment-start",
++                                  global_state_.hard_memory_limit_in_bytes,
++                                  global_state_.soft_memory_limit_in_bytes,
++                                  memory_usage.memory_bytes(), 0, 0);
+ 
+   std::unique_ptr<RasterTilePriorityQueue> raster_priority_queue(
+       client_->BuildRasterQueue(global_state_.tree_priority,
+@@ -941,6 +957,13 @@
+     TilePriority priority = prioritized_tile.priority();
+ 
+     if (TilePriorityViolatesMemoryPolicy(priority)) {
++      TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                          "TileProvenance.PriorityPolicyBreak",
++                          "tile_id", tile->id(),
++                          "layer_id", tile->layer_id(),
++                          "content_revision", tile->source_frame_number(),
++                          "priority_bin", static_cast<int>(priority.priority_bin),
++                          "policy", static_cast<int>(global_state_.memory_limit_policy));
+       TRACE_EVENT_INSTANT(
+           "cc", "TileManager::AssignGpuMemory tile violates memory policy");
+       break;
+@@ -1008,6 +1031,12 @@
+     if (work_to_schedule.tiles_to_raster.size() >=
+         scheduled_raster_task_limit_) {
+       all_tiles_that_need_to_be_rasterized_are_scheduled_ = false;
++      TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                          "TileProvenance.RasterTaskLimitBreak",
++                          "tile_id", tile->id(),
++                          "layer_id", tile->layer_id(),
++                          "content_revision", tile->source_frame_number(),
++                          "task_limit", scheduled_raster_task_limit_);
+       break;
+     }
+ 
+@@ -1043,6 +1072,21 @@
+     // If we couldn't fit the tile into our current memory limit, then we're
+     // done.
+     if (!memory_usage_is_within_limit) {
++      resource_pool_->TraceTileLedger(
++          "budget-break", global_state_.hard_memory_limit_in_bytes,
++          global_state_.soft_memory_limit_in_bytes, memory_usage.memory_bytes(),
++          memory_required_by_tile_to_be_scheduled.memory_bytes(), tile->id());
++      TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                          "TileProvenance.BackingBudgetBreak",
++                          "tile_id", tile->id(),
++                          "layer_id", tile->layer_id(),
++                          "content_revision", tile->source_frame_number(),
++                          "needed_now", tile_is_needed_now,
++                          "pool_bytes", resource_pool_->memory_usage_bytes(),
++                          "pool_resources", resource_pool_->resource_count(),
++                          "hard_bytes", global_state_.hard_memory_limit_in_bytes,
++                          "soft_bytes", global_state_.soft_memory_limit_in_bytes,
++                          "resource_limit", global_state_.num_resources_limit);
+       if (tile_is_needed_now) {
+         LOG(ERROR) << "WARNING: tile memory limits exceeded, some content may "
+                       "not draw";
+@@ -1082,6 +1126,11 @@
+ 
+     tile->scheduled_priority_ = schedule_priority++;
+     memory_usage += memory_required_by_tile_to_be_scheduled;
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.AdmittedForRaster",
++                        "tile_id", tile->id(),
++                        "layer_id", tile->layer_id(),
++                        "content_revision", tile->source_frame_number());
+     work_to_schedule.tiles_to_raster.push_back(prioritized_tile);
+   }
+ 
+@@ -1197,6 +1246,12 @@
+   DCHECK_GE(num_of_tiles_with_checker_images_, 0);
+ 
+   if (draw_info.has_resource()) {
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.TileDrop",
++        "pool_id", resource_pool_->tracing_id(), "backing_id",
++        draw_info.GetResource().unique_id_for_testing(), "tile_id", tile->id(),
++        "layer_id", tile->layer_id(), "tree_revision", tile->source_frame_number(),
++        "scale", tile->contents_scale_key(), "ready", draw_info.IsReadyToDraw());
+     resource_pool_->ReleaseResource(draw_info.TakeResource());
+     pending_gpu_work_tiles_.erase(tile);
+   }
+@@ -1595,6 +1650,17 @@
+     }
+   }
+ 
++  const gfx::Rect tile_rect = tile->enclosing_layer_rect();
++  TRACE_EVENT_INSTANT(
++      "disabled-by-default-cc.debug", "TileLedger.RasterBind",
++      "pool_id", resource_pool_->tracing_id(), "backing_id",
++      resource.unique_id_for_testing(), "tile_id", tile->id(), "layer_id",
++      tile->layer_id(), "tree", static_cast<int>(tile->tiling()->tree()),
++      "tree_revision", tile->source_frame_number(), "scale",
++      tile->contents_scale_key(), "rect_x", tile_rect.x(), "rect_y", tile_rect.y(),
++      "rect_w", tile_rect.width(), "rect_h", tile_rect.height(), "bytes",
++      resource.memory_usage(), "required_for_draw", tile->required_for_draw(),
++      "required_for_activation", tile->required_for_activation());
+   std::unique_ptr<RasterBuffer> raster_buffer =
+       raster_buffer_provider_->AcquireBufferForRaster(
+           resource, resource_content_id, tile->invalidated_id());
+@@ -1706,6 +1772,10 @@
+     Tile::Id tile_id,
+     ResourcePool::InUsePoolResource resource,
+     bool was_canceled) {
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.RasterDone",
++                      "pool_id", resource_pool_->tracing_id(), "backing_id",
++                      resource.unique_id_for_testing(), "tile_id", tile_id,
++                      "canceled", was_canceled);
+   auto found = tiles_.find(tile_id);
+   Tile* tile = nullptr;
+   bool raster_task_was_scheduled_with_checker_images = false;
+@@ -1730,6 +1800,10 @@
+ 
+   if (was_canceled) {
+     ++raster_task_completion_stats_.canceled_count;
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.RasterCanceled",
++                        "tile_id", tile_id,
++                        "tile_still_exists", tile != nullptr);
+     resource_pool_->ReleaseResource(std::move(resource));
+     return;
+   }
+@@ -1749,6 +1823,9 @@
+   ++raster_task_completion_stats_.completed_count;
+ 
+   if (!tile) {
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.RasterCompletedAfterTileGone",
++                        "tile_id", tile_id);
+     resource_pool_->ReleaseResource(std::move(resource));
+     return;
+   }
+@@ -1768,6 +1845,14 @@
+         raster_buffer_provider_->IsResourceReadyToDraw(resource);
+   }
+ 
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                      "TileProvenance.RasterExportResult",
++                      "tile_id", tile->id(),
++                      "layer_id", tile->layer_id(),
++                      "content_revision", tile->source_frame_number(),
++                      "exported", exported,
++                      "gpu_ready", is_ready_for_draw,
++                      "checker_images", raster_task_was_scheduled_with_checker_images);
+   TileDrawInfo& draw_info = tile->draw_info();
+   if (exported) {
+     draw_info.SetResource(std::move(resource),
+@@ -2022,6 +2107,10 @@
+       base::FeatureList::IsEnabled(features::kTileOOMFreezeMitigation) &&
+       did_oom_on_last_assign_;
+   if (wait_for_all_required_tiles && !should_skip_wait) {
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.ActivationWaitForRequired",
++                        "last_assign_oom", did_oom_on_last_assign_,
++                        "all_rasters_scheduled", all_tiles_that_need_to_be_rasterized_are_scheduled_);
+     if (!all_tiles_that_need_to_be_rasterized_are_scheduled_) {
+       // When task limit is exceeded, and we didn't reclaim task budget since
+       // last `ScheduleTasks()`, `AssignGpuMemoryToTiles()` may not produce
+@@ -2061,6 +2150,12 @@
+     Tile* tile = queue->Top().tile();
+     if (tile->draw_info().IsReadyToDraw())
+       continue;
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.AllowProgressWithoutTile",
++                        "tile_id", tile->id(),
++                        "layer_id", tile->layer_id(),
++                        "content_revision", tile->source_frame_number(),
++                        "required_for_draw", tile->required_for_draw());
+     tile->draw_info().set_oom();
+     client_->NotifyTileStateChanged(tile, /*update_damage=*/true,
+                                     /*set_needs_redraw=*/false);
+@@ -2146,6 +2241,11 @@
+     if (global_state_.tree_priority != SMOOTHNESS_TAKES_PRIORITY ||
+         raster_buffer_provider_->IsResourceReadyToDraw(resource)) {
+       tile->draw_info().set_resource_ready_for_draw();
++      TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                          "TileProvenance.PendingBackingBecameReady",
++                          "tile_id", tile->id(),
++                          "layer_id", tile->layer_id(),
++                          "content_revision", tile->source_frame_number());
+       client_->NotifyTileStateChanged(tile, /*update_damage=*/true,
+                                       /*set_needs_redraw=*/false);
+       ready_tile_required_for_draw |= tile->required_for_draw();
+diff --git a/cc/trees/layer_tree_host_impl.cc b/cc/trees/layer_tree_host_impl.cc
+--- a/cc/trees/layer_tree_host_impl.cc
++++ b/cc/trees/layer_tree_host_impl.cc
+@@ -1574,6 +1574,10 @@
+                        "while expects_to_draw is set";
+     } else {
+       draw_result = DrawResult::kAbortedCheckerboardAnimations;
++      TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                          "TileProvenance.DrawBranchAnimatedMissing",
++                          "host_id", id_,
++                          "active_revision", active_tree_->source_frame_number());
+     }
+   }
+ 
+@@ -1588,6 +1592,10 @@
+                          "while expects_to_draw is set";
+       } else {
+         draw_result = DrawResult::kAbortedMissingHighResContent;
++        TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                            "TileProvenance.DrawBranchRequiredHighResMissing",
++                            "host_id", id_,
++                            "active_revision", active_tree_->source_frame_number());
+       }
+     }
+   }
+@@ -1598,6 +1606,10 @@
+   // incomplete frame is better than nothing, so this takes highest precedence.
+   if (resourceless_software_draw_) {
+     draw_result = DrawResult::kSuccess;
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.DrawOverrideResourceless",
++                        "host_id", id_,
++                        "active_revision", active_tree_->source_frame_number());
+   }
+ 
+   // We can't abort a save directive because that will stall a pending view
+@@ -1607,6 +1619,10 @@
+   // be worth it for rare cases like this.
+   if (frame->has_view_transition_save_directive) {
+     draw_result = DrawResult::kSuccess;
++    TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                        "TileProvenance.DrawOverrideViewTransition",
++                        "host_id", id_,
++                        "active_revision", active_tree_->source_frame_number());
+   }
+ 
+ #if DCHECK_IS_ON()
+@@ -1727,6 +1743,16 @@
+   }
+ 
+   DrawResult draw_result = CalculateRenderPasses(frame, expects_to_draw);
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                      "TileProvenance.RenderPassDecision",
++                      "host_id", id_,
++                      "active_revision", active_tree_->source_frame_number(),
++                      "begin_source", CurrentBeginFrameArgs().frame_id.source_id,
++                      "begin_sequence", CurrentBeginFrameArgs().frame_id.sequence_number,
++                      "raw_result", static_cast<int>(draw_result),
++                      "expects_to_draw", expects_to_draw,
++                      "no_damage", frame->has_no_damage,
++                      "needs_raster", frame->checkerboarded_needs_raster);
+ 
+   // Dump render passes and draw quads if VerboseLogEnabled().
+   VERBOSE_LOG() << "Prepare to draw\n" << frame->ToString();
+@@ -4028,6 +4054,10 @@
+   }
+ 
+   active_tree_->DidBecomeActive();
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug",
++                      "TileProvenance.Activated",
++                      "host_id", id_,
++                      "active_revision", active_tree_->source_frame_number());
+   RenewTreePriority();
+ 
+   // If we have any picture layers, then by activating we also modified tile
+diff --git a/components/viz/service/layers/layer_context_impl.cc b/components/viz/service/layers/layer_context_impl.cc
+--- a/components/viz/service/layers/layer_context_impl.cc
++++ b/components/viz/service/layers/layer_context_impl.cc
+@@ -1268,6 +1268,13 @@
+       /*main_thread_release_callback=*/base::NullCallback(),
+       /*evicted_callback=*/base::NullCallback());
+ 
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.VizImport",
++                      "host_id", host_impl->id(), "resource_id",
++                      resource_id.GetUnsafeValue(), "producer_resource_id",
++                      wire.resource.id.GetUnsafeValue(), "width",
++                      wire.resource.GetSize().width(), "height",
++                      wire.resource.GetSize().height());
++
+   return cc::TileDisplayLayerImpl::TileResource(resource_id,
+                                                 wire.resource.GetSize());
+ }
+@@ -1724,6 +1731,13 @@
+       }
+       return;
+     }
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.VizSubmit",
++        "frame_sink_client", support_->frame_sink_id().client_id(),
++        "frame_sink", support_->frame_sink_id().sink_id(),
++        "local_surface_parent", local_surface_id_.parent_sequence_number(),
++        "local_surface_child", local_surface_id_.child_sequence_number(),
++        "frame_token", frame.metadata.frame_token);
+     support_->MaybeSubmitCompositorFrame(local_surface_id_, std::move(frame),
+                                          std::nullopt, 0);
+   }
+@@ -2211,6 +2225,15 @@
+   if (update->current_local_surface_id) {
+     host_impl_->set_current_local_surface_id_from_client(
+         *update->current_local_surface_id);
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.VizScope", "host_id",
++        host_impl_->id(), "frame_sink_client",
++        compositor_sink_->frame_sink_id().client_id(), "frame_sink",
++        compositor_sink_->frame_sink_id().sink_id(), "local_surface_parent",
++        update->current_local_surface_id->parent_sequence_number(),
++        "local_surface_child",
++        update->current_local_surface_id->child_sequence_number(),
++        "next_frame_token", update->next_frame_token);
+   }
+ 
+   RETURN_IF_FALSE(update->next_frame_token > 0, "invalid frame token");

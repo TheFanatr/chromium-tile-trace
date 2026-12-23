@@ -1,0 +1,90 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Chromium tile memory</title><style>
+body{font:16px system-ui;background:#141922;color:#eee;margin:2rem auto;max-width:1100px;padding:0 1rem}
+label,button,select,input{margin:.4rem} input[type=range]{width:min(650px,75%)} svg{width:100%;height:225px;background:#202733}
+td,th{text-align:left;padding:.3rem .6rem;border-bottom:1px solid #444} strong{color:#ffc96b}.scroll{overflow:auto;max-height:34rem} pre{white-space:pre-wrap}.legend{display:flex;flex-wrap:wrap;gap:1rem}
+</style><h1>Chromium tile memory</h1><p>Open a local CDP trace (.json or .json.gz). No network calls. The chart stacks backing bytes at sampled cuts; it does not infer allocation lifetimes across gaps.</p>
+<input aria-label="Open local trace" type=file id=file><label>Pool <select id=pool></select></label><div id=legend class=legend></div>
+<svg id=chart viewBox="0 0 1000 225" role="img" aria-label="Tile backing samples over time"></svg><p><button id=prev aria-label="Previous sample">◀</button><input type=range id=scrub aria-label="Scrub time" min=0 value=0><button id=next aria-label="Next sample">▶</button></p>
+<p role=status id=status></p><h2>Backings at selected sample</h2><div class=scroll><table><thead><tr><th>Backing ID</th><th>State</th><th>Bytes</th><th>Recorded fields</th></tr></thead><tbody id=rows></tbody></table></div>
+<h2>Lifecycle and quad events until next sample</h2><pre id=events></pre><script>
+const board=new Map(Object.entries({in_use:'#62b2f0',busy:'#ffad58',unused:'#708092',unknown:'#c785f4'}));
+const num=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
+function model(input){
+ const src=Array.isArray(input)?input:input.traceEvents;
+ if(!Array.isArray(src))throw Error('Expected a CDP event array or traceEvents');
+ const groups=new Map(), extra=[], losses=[];
+ const cuts=new Map(), pending=[];
+ const read=e=>e.args?.data??e.args??{};
+ const value=(a,...k)=>k.map(x=>a[x]).find(x=>x!==undefined);
+ const pool=(e,a)=>JSON.stringify([e.pid,value(a,'pool_id','pool','poolId')??null]);
+ const key=(e,a)=>JSON.stringify([pool(e,a),value(a,'sample_id','sample','sampleId')]);
+ for(const e of src){
+  if(!e||typeof e.name!=='string'||num(e.ts)===null)continue;
+  const a=read(e);
+  if(e.name==='TileLedger.Sample') {
+   const id=key(e,a), k=pool(e,a);
+   if(value(a,'pool_id','pool','poolId')===undefined||value(a,'sample_id','sample','sampleId')===undefined){losses.push('Unkeyed sample');continue;}
+   if(cuts.has(id)){cuts.get(id).duplicate=true;continue;}
+   const s={pid:e.pid,k,ts:e.ts,a,backings:new Map(),conflicts:new Set(),totals:new Map(),n:0};
+   cuts.set(id,s);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s);
+  }else if(e.name==='TileLedger.Resource') pending.push(e);
+  else if(/^Tile(Ledger|Provenance)\./.test(e.name))extra.push({name:e.name,ts:e.ts,k:pool(e,a),pid:e.pid,a});
+ }
+ for(const e of pending){
+  const a=read(e),s=cuts.get(key(e,a));
+  if(!s){losses.push('Unmatched backing row');continue;}
+  const id=value(a,'backing_id','resource_id','id'),bytes=num(value(a,'bytes','size_bytes','memory_bytes'));
+  if((typeof id!=='number'&&typeof id!=='string')||bytes===null){s.n++;continue;}
+  const raw=String(a.state??'').toLowerCase().replace(/-/g,'_');
+  const state={used:'in_use',inuse:'in_use',exported_busy:'busy'}[raw]??raw;
+  const rec={id,state:board.has(state)?state:'unknown',bytes,a};
+  const prev=s.backings.get(id);
+  if (prev&&(prev.state!==rec.state||prev.bytes!==rec.bytes)){s.conflicts.add(id);s.backings.delete(id);}
+  if(!s.conflicts.has(id)&&!prev)s.backings.set(id,rec);
+ }
+ for(const arr of groups.values()){
+  arr.sort((a,b)=>a.ts-b.ts);
+  for(const s of arr){
+   for(const r of s.backings.values())s.totals.set(r.state,(s.totals.get(r.state)??0)+r.bytes);
+   s.charged=(s.totals.get('in_use')??0)+(s.totals.get('busy')??0);
+   s.total=num(s.a.total_bytes);s.rowsBytes=[...s.totals.values()].reduce((x,y)=>x+y,0);s.partial=['in_use','busy','unused'].some(k=>num(s.a[k+'_count'])!==null&&s.a[k+'_count']!==[...s.backings.values()].filter(r=>r.state===k).length);s.truth=num(value(s.a,'pool_bytes','charged_bytes','memory_usage_bytes'));
+  }
+ }
+ extra.sort((a,b)=>a.ts-b.ts);
+ return {groups,extra,losses};
+}
+// Browser adapter starts here.
+const $=id=>document.getElementById(id);
+const set=(id,text)=>$(id).textContent=text;
+const mib=v=>(v/1048576).toFixed(2)+' MiB';
+const sv=(tag,attrs)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);$('chart').append(n);return n};
+let data;
+function show(){
+ const a=data?.groups.get($('pool').value);if(!a?.length)return;
+ const i=Number($('scrub').value),s=a[i],start=a[0].ts,end=a.at(-1).ts,span=Math.max(1,end-start);
+ const cap=t=>num(t.a.hard_bytes??t.a.limit_bytes), max=Math.max(1,...a.map(t=>Math.max(cap(t)??0,t.truth??0,[...t.totals.values()].reduce((x,y)=>x+y,0))));
+ const x=t=>15+(t-start)/span*955;
+ $('chart').replaceChildren();
+ const columns=sv('g',{}); 
+ const step=Math.max(2,Math.min(14,900/a.length));
+ for(const t of a){let y=198;
+   for(const [k,c] of board){const h=(t.totals.get(k)??0)*170/max;if(h<=0)continue;
+    const rect=sv('rect',{x:x(t.ts),y:y-h,width:step,height:h,fill:c});columns.append(rect);y-=h;
+   }
+   if(t.truth!==null)sv('circle',{cx:x(t.ts),cy:198-t.truth*170/max,r:2,fill:'white'});
+   if(cap(t)!==null)sv('circle',{cx:x(t.ts),cy:198-cap(t)*170/max,r:2,fill:'#ffc96b'});
+ }
+ sv('line',{x1:x(s.ts),x2:x(s.ts),y1:8,y2:204,stroke:'#60ffd0','stroke-width':2});
+ const approx=s.truth===null?'pool counter unavailable':'charged residual '+mib(s.truth-s.charged);
+ set('status',`Sample ${i+1}/${a.length} · ${((s.ts-start)/1000).toFixed(1)} ms · ${s.backings.size} backings · ${approx}${s.total===null?'':' · total residual '+mib(s.total-s.rowsBytes)}${s.partial?' · resource counts incomplete':''}${s.n||s.conflicts.size||s.duplicate?' · malformed or conflicting rows':''}${data.losses.length?' · '+data.losses.length+' unbound rows/samples':''}`);
+ $('rows').replaceChildren();
+ for(const r of [...s.backings.values()].sort((u,v)=>v.bytes-u.bytes)){const tr=document.createElement('tr');for(const val of [r.id,r.state,r.bytes,JSON.stringify(r.a)]){const cell=document.createElement('td');cell.textContent=val;tr.append(cell)}$('rows').append(tr)}
+ const ev=data.extra.filter(e=>e.pid===s.pid&&e.ts>=s.ts&&e.ts<(a[i+1]?.ts??s.ts+1));
+ set('events',ev.slice(0,150).map(e=>`+${((e.ts-s.ts)/1000).toFixed(3)} ms · ${e.name} ${e.k===s.k?'':'[not bound to this pool] '}${JSON.stringify(e.a)}`).join('\n')+(ev.length>150?'\n… '+(ev.length-150)+' additional events':'')||'No matching events in this interval.');
+}
+for(const [k,c] of [...board,['reported charged bytes','white'],['hard limit','#ffc96b']]){const n=document.createElement('span');n.textContent='■ '+k;n.style.color=c;$('legend').append(n)}
+function reset(){const a=data.groups.get($('pool').value);$('scrub').value=0;$('scrub').max=Math.max(0,(a?.length??1)-1);show()}
+$('pool').onchange=reset;$('scrub').oninput=show;$('prev').onclick=()=>{$('scrub').stepDown();show()};$('next').onclick=()=>{$('scrub').stepUp();show()};
+$('chart').onclick=e=>{const a=data?.groups.get($('pool').value);if(!a?.length)return;const ratio=(e.clientX-$('chart').getBoundingClientRect().left)/$('chart').clientWidth;const target=a[0].ts+(ratio*1000-15)/955*(a.at(-1).ts-a[0].ts);$('scrub').value=a.reduce((best,s,i)=>Math.abs(s.ts-target)<Math.abs(a[best].ts-target)?i:best,0);show()};
+$('file').onchange=async()=>{try{const f=$('file').files[0];if(!f)return;const p=new Uint8Array(await f.slice(0,2).arrayBuffer());const stream=p[0]===31&&p[1]===139?f.stream().pipeThrough(new DecompressionStream('gzip')):f.stream();data=model(await new Response(stream).json());$('pool').replaceChildren();for(const k of data.groups.keys()){const opt=document.createElement('option');const [pid,id]=JSON.parse(k);opt.value=k;opt.textContent='PID '+pid+(id===null?' · pool not recorded':' · pool '+id);$('pool').append(opt)}if(!data.groups.size)throw Error('No TileLedger.Sample events. This trace may predate the backing instrumentation.');reset()}catch(e){data=null;for(const id of ['chart','pool','rows','events'])$(id).replaceChildren();set('status',e.message)}};
+</script></html>

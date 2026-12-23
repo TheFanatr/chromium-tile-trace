@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tile owner census scrubber (scratch)</title>
+<style>
+body{font:15px/1.5 system-ui;background:#17202c;color:#eee;margin:2rem auto;max-width:900px;padding:0 16px}
+#bar{height:28px;display:flex;width:100%;background:#303d4d;margin:1rem 0}
+#bar span{height:100%}input[type=range]{width:100%}table{width:100%;border-collapse:collapse}
+td{padding:5px;border-bottom:1px solid #394455}td+td{text-align:right}small{color:#ced8e6}
+</style>
+<h1>Same-sample tile backing</h1>
+<p><label>Local Chromium trace JSON <input type="file" id="trace" accept=".json"></label> <button id="example">Generated example</button></p>
+<p id="state"></p><label>Census cut <input type="range" id="scrub" min="0" max="0" disabled></label><p id="stamp"></p>
+<div id="bar" aria-hidden="true"></div><table aria-label="Tile categories"><tbody id="rows"></tbody></table>
+<small>Bars scale within the chosen run. Busy is the pool's released-but-not-reusable state, not proof of a matching return. A visible-layer rectangle intersects without proving a backing was composited; those owners remain unknown, not “current visible”. Unused is excluded from charged bytes.</small>
+<script type="module">
+import {ownerCuts} from './owner-ledger.mjs';
+import {generated} from './generated.mjs';
+const get=id=>document.getElementById(id), scrub=get('scrub');
+const legend={
+ differentScale:['Different active scale','#80b7f4'],currentOutside:['Current scale, outside visible-layer rectangle','#9ad7bc'],
+ currentVisible:['Current visible (not established by this trace schema)','#dbacf2'],
+ unknown:['Unknown in-use owner/visibility','#b79be0'],releasedBusy:['Released / busy','#ffb46b'],unused:['Unused (not charged)','#708092']
+};
+const size=b=>b<1024?b+' B':(b/1048576).toFixed(2)+' MiB';
+let cuts=[],source='',peak=1;
+function use(input,label){
+ source=label;cuts=ownerCuts(input);
+ peak=cuts.reduce((max,c)=>Math.max(max,c.charged+c.bytes.unused),1);
+ scrub.disabled=!cuts.length;scrub.max=Math.max(0,cuts.length-1);scrub.value=0;draw();
+}
+function draw(){
+ const c=cuts[Number(scrub.value)];
+ get('rows').replaceChildren();get('bar').replaceChildren();
+ get('state').textContent=c?source+' · '+c.ownerCoverage+(c.exact?' · complete resource census':' · incomplete; observed bytes only'):source+' · no matching samples';
+ get('stamp').textContent=c?c.key+' · '+c.ts+' µs · '+size(c.charged)+' observed charged / '+size(c.reported)+' reported; '+c.dedup+' duplicate resource rows merged; '+c.ambiguousOwners+' ambiguous owner keys; '+size(c.visibleRectIntersectionsWithoutProof)+' same-scale intersections left unknown.':'';
+ if(!c)return;
+ for(const [k,[label,color]] of Object.entries(legend)){
+  const row=get('rows').insertRow();row.insertCell().textContent=label;
+  row.insertCell().textContent=k==='currentVisible'?'not measured':size(c.bytes[k]);
+  const bar=document.createElement('span');bar.style.width=c.bytes[k]/peak*100+'%';bar.style.background=color;get('bar').append(bar);
+ }
+}
+scrub.oninput=draw;
+get('example').onclick=()=>use(generated,'GENERATED: same-cut and old-format controls');
+get('trace').onchange=async e=>{
+ try{const file=e.target.files[0];if(!file)return;if(file.size>128*1024*1024)throw Error('Choose a per-run trace under 128 MiB');use(JSON.parse(await file.text()),'User-selected local trace');}
+ catch(err){cuts=[];source=String(err.message??'Cannot read trace');scrub.disabled=true;draw()}
+};
+get('example').click();
+</script>

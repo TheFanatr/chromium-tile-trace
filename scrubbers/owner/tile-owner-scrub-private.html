@@ -1,0 +1,121 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tile owner census scrubber (scratch)</title>
+<style>
+body{font:15px/1.5 system-ui;background:#17202c;color:#eee;margin:2rem auto;max-width:900px;padding:0 16px}
+#bar{height:28px;display:flex;width:100%;background:#303d4d;margin:1rem 0}
+#bar span{height:100%}input[type=range]{width:100%}table{width:100%;border-collapse:collapse}
+td{padding:5px;border-bottom:1px solid #394455}td+td{text-align:right}small{color:#ced8e6}
+</style>
+<h1>Same-sample tile backing</h1>
+<p><label>Local Chromium trace JSON <input type="file" id="trace" accept=".json"></label> <button id="example">Generated example</button></p>
+<p id="state"></p><label>Census cut <input type="range" id="scrub" min="0" max="0" disabled></label><p id="stamp"></p>
+<div id="bar" aria-hidden="true"></div><table aria-label="Tile categories"><tbody id="rows"></tbody></table>
+<small>Bars scale within the chosen run. Busy is the pool's released-but-not-reusable state, not proof of a matching return. A visible-layer rectangle intersects without proving a backing was composited; those owners remain unknown, not “current visible”. Unused is excluded from charged bytes.</small>
+<script>
+const args=e=>e.args?.data??e.args??{};
+const key=(e,a)=>JSON.stringify([e.pid,a.pool_id,a.sample_id]);
+const categories=['differentScale','currentOutside','currentVisible','unknown','releasedBusy','unused'];
+{categories};
+function ownerCuts(input){
+ const events=Array.isArray(input)?input:input?.traceEvents;
+ if(!Array.isArray(events))throw Error('Expected Chromium trace events for one run');
+ const cuts=new Map();
+ for(const e of events){
+  const className={'TileLedger.Sample':'sample','TileLedger.Resource':'row','TileLedger.SampleTileOwner':'owner','TileLedger.SampleOwners':'summary'}[e.name];
+  if(!className)continue;
+  const a=args(e);
+  if(![e.pid,a.pool_id,a.sample_id].every(Number.isSafeInteger))continue;
+  const k=key(e,a);
+  if(!cuts.has(k))cuts.set(k,{key:k,rows:new Map(),owners:new Map(),sample:null,duplicateSample:false,summaries:[]});
+  const c=cuts.get(k);
+  if(className==='sample'){if(c.sample)c.duplicateSample=true;else c.sample=e;continue}
+  if(className==='summary'){c.summaries.push(a);continue}
+  if(!Number.isSafeInteger(a.backing_id))continue;
+  const bag=className==='row'?c.rows:c.owners;
+  if(!bag.has(a.backing_id))bag.set(a.backing_id,[]);
+  bag.get(a.backing_id).push(a);
+ }
+ return [...cuts.values()].filter(c=>c.sample).map(c=>{
+  const a=args(c.sample),bytes=Object.fromEntries(categories.map(k=>[k,0]));
+  const ownerCoverage=c.summaries.length===1
+   ?(c.summaries[0].truncated===true?'owner scan bounded/truncated':'owner scan recorded')
+   :c.summaries.length>1?'owner summaries ambiguous':'owner info absent or incomplete';
+  let dedup=0,ambiguousResources=0,ambiguousOwners=0,visibleRectIntersectionsWithoutProof=0,resCount=0;
+  for(const [id,records] of c.rows){
+   const r=records[0];
+   if(!['in-use','busy','unused'].includes(r.state)||!Number.isSafeInteger(r.bytes)||r.bytes<0||
+     records.some(x=>x.state!==r.state||x.bytes!==r.bytes||x.resource_id!==r.resource_id||
+          x.exported_resource_id!==r.exported_resource_id||x.content_id!==r.content_id||x.width!==r.width||x.height!==r.height)){ambiguousResources++;continue}
+   dedup+=records.length-1;resCount++;
+   if(r.state==='busy'){bytes.releasedBusy+=r.bytes;continue}
+   if(r.state==='unused'){bytes.unused+=r.bytes;continue}
+   const owners=c.owners.get(id)??[];
+   const o=owners[0];
+   let label='unknown';
+   if(owners.length>1)ambiguousOwners++;
+   if(c.summaries.length===1&&owners.length===1&&Number.isSafeInteger(o.active_epoch)&&
+      Number.isFinite(o.tile_scale)&&o.tile_scale>0&&Number.isFinite(o.active_high_res_scale)&&o.active_high_res_scale>0){
+    if(o.tile_scale!==o.active_high_res_scale)label='differentScale';
+    else if(o.outside_visible_layer_rect===true)label='currentOutside';
+    else if(o.outside_visible_layer_rect===false)visibleRectIntersectionsWithoutProof+=r.bytes;
+   }
+   bytes[label]+=r.bytes;
+  }
+  const charged=Object.entries(bytes).filter(([x])=>x!=='unused').reduce((sum,[,v])=>sum+v,0);
+  return {key:c.key,ts:c.sample.ts,bytes,charged,reported:a.charged_bytes,ownerCoverage,dedup,ambiguousOwners,ambiguousResources,
+   visibleRectIntersectionsWithoutProof,
+   exact:!c.duplicateSample&&!a.rows_truncated&&!a.truncated&&!ambiguousResources&&charged===a.charged_bytes&&
+         resCount===a.in_use_count+a.busy_count+a.unused_count};
+ }).sort((x,y)=>x.ts-y.ts);
+}
+
+
+const E=(name,cut,rest={},pid=10,pool_id=2)=>({pid,ts:1000*cut,name:'TileLedger.'+name,args:{sample_id:cut,pool_id,...rest}});
+const sample=(cut,counts,charged)=>E('Sample',cut,{charged_bytes:charged,in_use_count:counts[0],busy_count:counts[1],unused_count:counts[2]});
+const row=(cut,backing_id,state,bytes)=>E('Resource',cut,{backing_id,state,bytes});
+const owner=(cut,backing_id,high=2,outside=true,pid=10,pool=2)=>E('SampleTileOwner',cut,{backing_id,active_epoch:5,tile_scale:high,active_high_res_scale:2,outside_visible_layer_rect:outside},pid,pool);
+const generated=[
+ sample(1,[5,1,1],33),
+ row(1,1,'in-use',2),row(1,1,'in-use',2),row(1,2,'in-use',3),row(1,3,'in-use',5),row(1,4,'in-use',7),row(1,5,'in-use',7),
+ row(1,6,'busy',9),row(1,7,'unused',4),
+ owner(1,1,1),owner(1,2),owner(1,3,2,false),owner(1,4,1),owner(1,4,1),owner(1,6,1),owner(1,5,1,true,11),
+ owner(1,5,1,true,10,3),owner(2,5,1),E('SampleOwners',1,{truncated:false}),
+ sample(2,[1,1,0],6),row(2,1,'in-use',4),row(2,2,'busy',2)
+];
+
+
+
+const get=id=>document.getElementById(id), scrub=get('scrub');
+const legend={
+ differentScale:['Different active scale','#80b7f4'],currentOutside:['Current scale, outside visible-layer rectangle','#9ad7bc'],
+ currentVisible:['Current visible (not established by this trace schema)','#dbacf2'],
+ unknown:['Unknown in-use owner/visibility','#b79be0'],releasedBusy:['Released / busy','#ffb46b'],unused:['Unused (not charged)','#708092']
+};
+const size=b=>b<1024?b+' B':(b/1048576).toFixed(2)+' MiB';
+let cuts=[],source='',peak=1;
+function use(input,label){
+ source=label;cuts=ownerCuts(input);
+ peak=cuts.reduce((max,c)=>Math.max(max,c.charged+c.bytes.unused),1);
+ scrub.disabled=!cuts.length;scrub.max=Math.max(0,cuts.length-1);scrub.value=0;draw();
+}
+function draw(){
+ const c=cuts[Number(scrub.value)];
+ get('rows').replaceChildren();get('bar').replaceChildren();
+ get('state').textContent=c?source+' · '+c.ownerCoverage+(c.exact?' · complete resource census':' · incomplete; observed bytes only'):source+' · no matching samples';
+ get('stamp').textContent=c?c.key+' · '+c.ts+' µs · '+size(c.charged)+' observed charged / '+size(c.reported)+' reported; '+c.dedup+' duplicate resource rows merged; '+c.ambiguousOwners+' ambiguous owner keys; '+size(c.visibleRectIntersectionsWithoutProof)+' same-scale intersections left unknown.':'';
+ if(!c)return;
+ for(const [k,[label,color]] of Object.entries(legend)){
+  const row=get('rows').insertRow();row.insertCell().textContent=label;
+  row.insertCell().textContent=k==='currentVisible'?'not measured':size(c.bytes[k]);
+  const bar=document.createElement('span');bar.style.width=c.bytes[k]/peak*100+'%';bar.style.background=color;get('bar').append(bar);
+ }
+}
+scrub.oninput=draw;
+get('example').onclick=()=>use(generated,'GENERATED: same-cut and old-format controls');
+get('trace').onchange=async e=>{
+ try{const file=e.target.files[0];if(!file)return;if(file.size>128*1024*1024)throw Error('Choose a per-run trace under 128 MiB');use(JSON.parse(await file.text()),'User-selected local trace');}
+ catch(err){cuts=[];source=String(err.message??'Cannot read trace');scrub.disabled=true;draw()}
+};
+get('example').click();
+</script>

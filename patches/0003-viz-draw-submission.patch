@@ -1,0 +1,201 @@
+diff --git a/cc/layers/tile_based_layer_impl.h b/cc/layers/tile_based_layer_impl.h
+--- a/cc/layers/tile_based_layer_impl.h
++++ b/cc/layers/tile_based_layer_impl.h
+@@ -12,6 +12,7 @@
+ #include <vector>
+ 
+ #include "base/check_op.h"
++#include "base/trace_event/trace_event.h"
+ #include "cc/base/math_util.h"
+ #include "cc/cc_export.h"
+ #include "cc/debug/debug_colors.h"
+@@ -579,6 +580,21 @@
+     float max_contents_scale,
+     const gfx::Rect& scaled_viewport_for_tile_priority) {
+   auto* tile = *iter;
++  const auto trace_quad_choice = [&](const viz::DrawQuad* quad,
++                                     const char* reason) {
++    const auto* host = layer_tree_impl()->host_impl();
++    const auto& begin = host->CurrentBeginFrameArgs().frame_id;
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.QuadChoice", "host_id",
++        host->id(), "begin_source", begin.source_id, "begin_sequence",
++        begin.sequence_number, "pass", render_pass->id.GetUnsafeValue(),
++        "quad_index", render_pass->quad_list.size() - 1u, "layer_id", id(), "tree_revision",
++        layer_tree_impl()->source_frame_number(), "reason", reason,
++        "resource_id", quad->resource_id.GetUnsafeValue(), "scale",
++        iter.CurrentTiling() ? iter.CurrentTiling()->contents_scale_key() : 0,
++        "rect_x", quad->visible_rect.x(), "rect_y", quad->visible_rect.y(),
++        "rect_w", quad->visible_rect.width(), "rect_h", quad->visible_rect.height());
++  };
+   bool has_draw_quad = false;
+   if (tile && tile->IsReadyToDraw()) {
+     WillProcessReadyToDrawTile(iter);
+@@ -589,6 +605,7 @@
+                    offset_visible_geometry_rect, needs_blending, *resource_id,
+                    iter.texture_rect(), GetNearestNeighbor(),
+                    !layer_tree_impl()->settings().enable_edge_anti_aliasing);
++      trace_quad_choice(quad, "textured-tile");
+       DidAppendQuad(quad, iter);
+       has_draw_quad = true;
+     } else if (auto color = tile->GetSolidColor()) {
+@@ -599,6 +616,7 @@
+         quad->SetNew(shared_quad_state, offset_geometry_rect,
+                      offset_visible_geometry_rect, *color,
+                      !layer_tree_impl()->settings().enable_edge_anti_aliasing);
++        trace_quad_choice(quad, "solid-tile-content");
+         DidAppendQuad(quad, iter);
+       }
+       has_draw_quad = true;
+@@ -616,6 +634,7 @@
+         render_pass->CreateAndAppendDrawQuad<viz::SolidColorDrawQuad>();
+     quad->SetNew(shared_quad_state, offset_geometry_rect,
+                  offset_visible_geometry_rect, color, false);
++    trace_quad_choice(quad, "missing-raster-fallback");
+     DidAppendQuad(quad, iter);
+ 
+     return /*tile_produced=*/!ShouldReportTileAsMissing(
+diff --git a/components/viz/service/display/resolved_frame_data.cc b/components/viz/service/display/resolved_frame_data.cc
+--- a/components/viz/service/display/resolved_frame_data.cc
++++ b/components/viz/service/display/resolved_frame_data.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "components/viz/service/display/resolved_frame_data.h"
+ 
++#include "base/trace_event/trace_event.h"
++
++#include <map>
+ #include <set>
+ #include <utility>
+ 
+@@ -12,6 +15,8 @@
+ #include "base/debug/dump_without_crashing.h"
+ #include "base/feature_list.h"
+ #include "base/logging.h"
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
+ #include "cc/base/math_util.h"
+ #include "components/viz/common/features.h"
+ #include "components/viz/common/quads/compositor_render_pass.h"
+@@ -41,6 +46,30 @@
+ 
+ }  // namespace
+ 
++uint32_t GetTileLedgerSurfaceSerial(const SurfaceId& surface_id) {
++  struct Aliases {
++    base::Lock lock;
++    std::map<SurfaceId, uint32_t> ids;
++  };
++  static base::NoDestructor<Aliases> aliases;
++  if (!surface_id.is_valid()) {
++    return 0;
++  }
++  base::AutoLock hold(aliases->lock);
++  const auto existing = aliases->ids.find(surface_id);
++  if (existing != aliases->ids.end()) {
++    return existing->second;
++  }
++  // Do not recycle aliases within this Viz process or emit embed tokens.
++  constexpr size_t kMaxSurfaceAliases = 4096;
++  if (aliases->ids.size() == kMaxSurfaceAliases) {
++    return 0;
++  }
++  const auto serial = static_cast<uint32_t>(aliases->ids.size()) + 1;
++  aliases->ids.emplace(surface_id, serial);
++  return serial;
++}
++
+ const std::optional<gfx::Rect>& GetOptionalDamageRectFromQuad(
+     const DrawQuad* quad) {
+   if (auto* texture_quad = quad->DynamicCast<TextureDrawQuad>()) {
+@@ -161,12 +190,22 @@
+   CHECK(!used_in_aggregation_);
+   used_in_aggregation_ = true;
+ 
+-  if (previous_frame_index() != surface_->GetActiveFrameIndex()) {
++  const bool new_active_frame =
++      previous_frame_index() != surface_->GetActiveFrameIndex();
++  if (new_active_frame) {
+     // There is a new active CompositorFrame.
+     UpdateActiveFrame(render_pass_id_generator);
+   } else if (is_valid()) {
+     // The same active CompositorFrame as last aggregation.
+     ReuseActiveFrame();
++  }
++  if (is_valid()) {
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.VizAggregateActive",
++        "surface_serial", GetTileLedgerSurfaceSerial(surface_->surface_id()),
++        "frame_token",
++        surface_->GetActiveFrame().metadata.frame_token, "active_frame_index",
++        surface_->GetActiveFrameIndex(), "reused", !new_active_frame);
+   }
+ }
+ 
+diff --git a/components/viz/service/display/resolved_frame_data.h b/components/viz/service/display/resolved_frame_data.h
+--- a/components/viz/service/display/resolved_frame_data.h
++++ b/components/viz/service/display/resolved_frame_data.h
+@@ -27,6 +27,9 @@
+ namespace viz {
+ 
+ class Surface;
++
++// Diagnostic only. Zero means the alias table is full or the ID is invalid.
++uint32_t GetTileLedgerSurfaceSerial(const SurfaceId& surface_id);
+ 
+ // Returns |damage_rect| field from the DrawQuad if it exists otherwise returns
+ // an empty optional.
+diff --git a/components/viz/service/layers/layer_context_impl.cc b/components/viz/service/layers/layer_context_impl.cc
+--- a/components/viz/service/layers/layer_context_impl.cc
++++ b/components/viz/service/layers/layer_context_impl.cc
+@@ -40,6 +40,7 @@
+ #include "cc/layers/surface_layer_impl.h"
+ #include "cc/layers/texture_layer_impl.h"
+ #include "cc/layers/tile_display_layer_impl.h"
++#include "components/viz/service/display/resolved_frame_data.h"
+ #include "cc/layers/ui_resource_layer_impl.h"
+ #include "cc/layers/view_transition_content_layer_impl.h"
+ #include "cc/trees/latency_info_swap_promise.h"
+@@ -2016,9 +2017,41 @@
+   // TODO(vmiura): Implement other functionality from
+   // AsyncLayerTreeFrameSink::SubmitCompositorFrame()
+ 
++  const auto submitted_local_surface_id = host_impl_->GetCurrentLocalSurfaceId();
++  const uint32_t submitted_frame_token = frame.metadata.frame_token;
++  const auto submitted_begin = frame.metadata.begin_frame_ack.frame_id;
++  const auto trace_surface = [&] {
++    return GetTileLedgerSurfaceSerial(
++        SurfaceId(compositor_sink_->frame_sink_id(), submitted_local_surface_id));
++  };
++  bool trace_quads = false;
++  TRACE_EVENT_CATEGORY_GROUP_ENABLED("disabled-by-default-cc.debug", &trace_quads);
++  if (trace_quads) {
++    const uint32_t surface_serial = trace_surface();
++    for (const auto& pass : frame.render_pass_list) {
++      size_t index = 0;
++      for (const auto* quad : pass->quad_list) {
++        TRACE_EVENT_INSTANT(
++            "disabled-by-default-cc.debug", "TileLedger.VizSubmittedQuad",
++            "surface_serial", surface_serial, "frame_token", submitted_frame_token,
++            "pass", pass->id.GetUnsafeValue(), "quad_index", index++,
++            "kind", static_cast<int>(quad->material), "resource_id",
++            quad->resource_id.GetUnsafeValue(), "rect_x", quad->visible_rect.x(),
++            "rect_y", quad->visible_rect.y(), "rect_w", quad->visible_rect.width(),
++            "rect_h", quad->visible_rect.height());
++      }
++    }
++  }
+   auto result = compositor_sink_->MaybeSubmitCompositorFrame(
+-      host_impl_->GetCurrentLocalSurfaceId(), std::move(frame),
++      submitted_local_surface_id, std::move(frame),
+       std::move(hit_test_region_list), 0);
++  TRACE_EVENT_INSTANT(
++      "disabled-by-default-cc.debug", "TileLedger.VizSubmitResult", "host_id",
++      host_impl_->id(), "surface_serial", trace_surface(),
++      "frame_token", submitted_frame_token, "begin_source", submitted_begin.source_id,
++      "begin_sequence", submitted_begin.sequence_number, "synthetic_begin",
++      submitted_begin.source_id == BeginFrameArgs::kManualSourceId, "accepted",
++      result == SubmitResult::ACCEPTED);
+   if (result != SubmitResult::ACCEPTED) {
+     client_->ResetWithReason(
+         static_cast<uint32_t>(result),

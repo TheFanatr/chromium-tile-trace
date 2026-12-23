@@ -1,0 +1,210 @@
+diff --git a/cc/resources/resource_pool.cc b/cc/resources/resource_pool.cc
+--- a/cc/resources/resource_pool.cc
++++ b/cc/resources/resource_pool.cc
+@@ -765,7 +765,7 @@
+   }
+ }
+ 
+-void ResourcePool::TraceTileLedger(const char* reason,
++int ResourcePool::TraceTileLedger(const char* reason,
+                                    size_t hard_bytes,
+                                    size_t soft_bytes,
+                                    int64_t estimated_bytes,
+@@ -774,7 +774,7 @@
+   bool enabled = false;
+   TRACE_EVENT_CATEGORY_GROUP_ENABLED("disabled-by-default-cc.debug", &enabled);
+   if (!enabled) {
+-    return;
++    return -1;
+   }
+ 
+   static base::AtomicSequenceNumber next_sample;
+@@ -814,6 +814,7 @@
+   for (const auto& resource : unused_resources_) {
+     emit(*resource, "unused");
+   }
++  return sample_id;
+ }
+ 
+ bool ResourcePool::OnMemoryDump(const base::trace_event::MemoryDumpArgs& args,
+diff --git a/cc/resources/resource_pool.h b/cc/resources/resource_pool.h
+--- a/cc/resources/resource_pool.h
++++ b/cc/resources/resource_pool.h
+@@ -316,7 +316,7 @@
+ 
+   // Overrides internal clock for testing purposes.
+   void SetClockForTesting(const base::TickClock* clock) { clock_ = clock; }
+-  void TraceTileLedger(const char* reason,
++  int TraceTileLedger(const char* reason,
+                        size_t hard_bytes,
+                        size_t soft_bytes,
+                        int64_t estimated_bytes,
+diff --git a/cc/tiles/tile_manager.cc b/cc/tiles/tile_manager.cc
+--- a/cc/tiles/tile_manager.cc
++++ b/cc/tiles/tile_manager.cc
+@@ -54,6 +54,15 @@
+ #include "ui/gfx/geometry/rect_conversions.h"
+ 
+ namespace cc {
++
++bool TileManagerClient::GetTileLedgerActiveContext(
++    int layer_id,
++    float* high_res_scale,
++    gfx::Rect* visible_layer_rect,
++    int* active_epoch) const {
++  return false;
++}
++
+ namespace {
+ 
+ perfetto::NamedTrack GetTracingTrack(const TileManager* tile_manager) {
+@@ -922,6 +931,49 @@
+   NOTREACHED();
+ }
+ 
++void TileManager::TraceTileLedgerWithOwners(
++    const char* reason, size_t hard_bytes, size_t soft_bytes,
++    int64_t estimated_bytes, int64_t requested_bytes, uint64_t tile_id) const {
++  const int sample = resource_pool_->TraceTileLedger(
++      reason, hard_bytes, soft_bytes, estimated_bytes, requested_bytes, tile_id);
++  if (sample < 0)
++    return;
++  // Both sides are synchronous on the owning impl sequence. A tile owns only
++  // the completed draw resource, not an in-flight task or exported busy backing.
++  constexpr size_t kMaxTiles = 2048;
++  size_t walked = 0;
++  const int pool = resource_pool_->tracing_id();
++  for (const auto& entry : tiles_) {
++    if (walked++ >= kMaxTiles)
++      break;
++    const Tile* tile = entry.second;
++    if (!tile->draw_info().has_resource() || !tile->tiling() ||
++        tile->tiling()->tree() != WhichTree::ACTIVE_TREE)
++      continue;
++    float active_scale;
++    int epoch;
++    gfx::Rect viewport;
++    if (!client_->GetTileLedgerActiveContext(tile->layer_id(), &active_scale,
++                                              &viewport, &epoch))
++      continue;
++    const gfx::Rect rect = tile->enclosing_layer_rect();
++    TRACE_EVENT_INSTANT(
++        "disabled-by-default-cc.debug", "TileLedger.SampleTileOwner",
++        "sample_id", sample, "pool_id", pool, "backing_id",
++        tile->draw_info().GetResource().unique_id_for_testing(),
++        "tile_id", tile->id(), "layer_id", tile->layer_id(),
++        "active_epoch", epoch, "tile_scale", tile->contents_scale_key(),
++        "active_high_res_scale", active_scale, "outside_visible_layer_rect",
++        !viewport.Intersects(rect), "rect_x", rect.x(), "rect_y", rect.y(),
++        "rect_w", rect.width(), "rect_h", rect.height(),
++        "visible_x", viewport.x(), "visible_y", viewport.y(),
++        "visible_w", viewport.width(), "visible_h", viewport.height());
++  }
++  TRACE_EVENT_INSTANT("disabled-by-default-cc.debug", "TileLedger.SampleOwners",
++                      "sample_id", sample, "pool_id", pool, "truncated",
++                      tiles_.size() > kMaxTiles);
++}
++
+ TileManager::PrioritizedWorkToSchedule TileManager::AssignGpuMemoryToTiles() {
+   TRACE_EVENT_BEGIN("cc", "TileManager::AssignGpuMemoryToTiles");
+ 
+@@ -940,7 +992,7 @@
+                                 global_state_.num_resources_limit);
+   MemoryUsage memory_usage(resource_pool_->memory_usage_bytes(),
+                            resource_pool_->resource_count());
+-  resource_pool_->TraceTileLedger("assignment-start",
++  TraceTileLedgerWithOwners("assignment-start",
+                                   global_state_.hard_memory_limit_in_bytes,
+                                   global_state_.soft_memory_limit_in_bytes,
+                                   memory_usage.memory_bytes(), 0, 0);
+@@ -1072,7 +1124,7 @@
+     // If we couldn't fit the tile into our current memory limit, then we're
+     // done.
+     if (!memory_usage_is_within_limit) {
+-      resource_pool_->TraceTileLedger(
++      TraceTileLedgerWithOwners(
+           "budget-break", global_state_.hard_memory_limit_in_bytes,
+           global_state_.soft_memory_limit_in_bytes, memory_usage.memory_bytes(),
+           memory_required_by_tile_to_be_scheduled.memory_bytes(), tile->id());
+diff --git a/cc/tiles/tile_manager.h b/cc/tiles/tile_manager.h
+--- a/cc/tiles/tile_manager.h
++++ b/cc/tiles/tile_manager.h
+@@ -352,6 +352,12 @@
+ 
+   scoped_refptr<TileTask> CreateTaskSetFinishedTask(
+       void (TileManager::*callback)());
++  void TraceTileLedgerWithOwners(const char* reason,
++                                 size_t hard_bytes,
++                                 size_t soft_bytes,
++                                 int64_t estimated_bytes,
++                                 int64_t requested_bytes,
++                                 uint64_t tile_id) const;
+   PrioritizedWorkToSchedule AssignGpuMemoryToTiles();
+   void ScheduleTasks(PrioritizedWorkToSchedule work_to_schedule);
+ 
+diff --git a/cc/tiles/tile_manager_client.h b/cc/tiles/tile_manager_client.h
+--- a/cc/tiles/tile_manager_client.h
++++ b/cc/tiles/tile_manager_client.h
+@@ -15,6 +15,7 @@
+ #include "cc/tiles/tile_priority.h"
+ #include "components/viz/common/resources/shared_image_format.h"
+ #include "ui/gfx/display_color_spaces.h"
++#include "ui/gfx/geometry/rect.h"
+ 
+ namespace cc {
+ 
+@@ -26,6 +27,12 @@
+ 
+ class CC_EXPORT TileManagerClient {
+  public:
++  // Read-only active-tree context at a synchronous tile ledger census.
++  virtual bool GetTileLedgerActiveContext(int layer_id,
++                                         float* high_res_scale,
++                                         gfx::Rect* visible_layer_rect,
++                                         int* active_epoch) const;
++
+   // Called when all tiles marked as required for activation are ready to draw.
+   virtual void NotifyReadyToActivate() = 0;
+ 
+diff --git a/cc/trees/layer_tree_host_impl.cc b/cc/trees/layer_tree_host_impl.cc
+--- a/cc/trees/layer_tree_host_impl.cc
++++ b/cc/trees/layer_tree_host_impl.cc
+@@ -2021,6 +2021,24 @@
+   }
+ }
+ 
++bool LayerTreeHostImpl::GetTileLedgerActiveContext(
++    int layer_id, float* high_res_scale, gfx::Rect* visible_layer_rect,
++    int* active_epoch) const {
++  if (!active_tree() || active_tree()->needs_update_draw_properties())
++    return false;
++  LayerImpl* layer = active_tree()->LayerById(layer_id);
++  if (!layer || layer->GetLayerType() != mojom::LayerType::kPicture)
++    return false;
++  const PictureLayerTiling* high = static_cast<PictureLayerImpl*>(layer)
++      ->picture_layer_tiling_set()->FindTilingWithResolution(HIGH_RESOLUTION);
++  if (!high)
++    return false;
++  *high_res_scale = high->contents_scale_key();
++  *visible_layer_rect = layer->visible_layer_rect();
++  *active_epoch = active_tree()->source_frame_number();
++  return true;
++}
++
+ std::unique_ptr<RasterTilePriorityQueue> LayerTreeHostImpl::BuildRasterQueue(
+     TreePriority tree_priority,
+     RasterTilePriorityQueue::Type type) {
+diff --git a/cc/trees/layer_tree_host_impl.h b/cc/trees/layer_tree_host_impl.h
+--- a/cc/trees/layer_tree_host_impl.h
++++ b/cc/trees/layer_tree_host_impl.h
+@@ -487,6 +487,10 @@
+   void NotifyTileStateChanged(const Tile* tile,
+                               bool update_damage,
+                               bool set_needs_redraw) override;
++  bool GetTileLedgerActiveContext(int layer_id,
++                                  float* high_res_scale,
++                                  gfx::Rect* visible_layer_rect,
++                                  int* active_epoch) const override;
+   std::unique_ptr<RasterTilePriorityQueue> BuildRasterQueue(
+       TreePriority tree_priority,
+       RasterTilePriorityQueue::Type type) override;

@@ -1,0 +1,281 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'">
+<title>Chromium Tile Trace — Paired memory scrubber</title>
+<style>
+:root{color-scheme:dark;background:#101923;color:#eef3fa;font:15px system-ui}*{box-sizing:border-box}main{max-width:1120px;margin:auto;padding:24px}h1{font-size:clamp(1.6rem,5vw,2.7rem);letter-spacing:-.04em;margin:.15em 0}h2{font-size:1.18rem}p,li{line-height:1.45}.muted{color:#afc1d3}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.pane{min-width:0;border:1px solid #526373;border-radius:4px;padding:16px;background:#152431}.controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0}input[type=range]{flex:1;min-width:140px;accent-color:#71dfd6}button,select{background:#1d3542;color:#f0f7fe;border:1px solid #748796;border-radius:4px;padding:7px}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #81f5e9;outline-offset:3px}.plot{width:100%;height:auto;background:#0f1c27}.legend{display:flex;flex-wrap:wrap;gap:7px 14px;list-style:none;padding:0}.swatch{display:inline-block;width:12px;height:8px;margin-right:7px}dt{color:#afc1d3}dd{margin:0 0 7px;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:.9em}th,td{padding:.3em;border-bottom:1px solid #465a67;text-align:left}summary{cursor:pointer}.scroll{overflow:auto;max-height:18rem}@media(max-width:650px){.grid{grid-template-columns:1fr}main{padding:14px}}
+</style><main><h1>Paired tile backing memory</h1><p class="muted">Load a locally generated paired projection. No network calls. Each trace is aligned to its own explicit marker, not presentation time. Sampled measurements are never interpolated.</p>
+<div class="controls"><label>Projection JSON <input type="file" id="file" accept=".json"></label><button id="demo" type="button">Generated example</button></div><p id="status" role="status"></p>
+<ul id="legend" class="legend" aria-label="Backing memory categories"></ul>
+<div class="controls"><button id="home">Start</button><label for="time">Time from marker</label><input id="time" type="range" min="-2000" max="2000" step="10" value="0"><output id="position" for="time"></output><button id="zero">Marker</button></div>
+<section id="arms" class="grid"></section><section class="pane" style="margin-top:16px"><h2>Visible reference</h2><p class="muted">Choose a local PNG or JPEG screenshot for comparison. This is a reference image only; it is not assumed to be synchronized to the selected sample or joined to a backing resource.</p><label>Local screenshot <input id="shotfile" type="file" accept="image/png,image/jpeg"></label><button id="clearshot" type="button">Clear</button><p id="shotstatus" role="status"></p><img id="shot" alt="Locally selected reference screenshot" style="display:none;max-width:100%;height:auto"></section><p class="muted">A tile intersecting the visible rectangle does not prove it was composited. Viz draw counts are separate namespaces, aligned only by time. Released but busy means the compositor can still hold the backing; it is not reusable until return. Missing or ambiguous evidence stays unknown.</p></main>
+<script id="demo-data" type="application/json">{
+  "schema": 1,
+  "cfg": [
+    [
+      "releasedBusy",
+      "Released, still compositor-busy",
+      "#ee965b"
+    ],
+    [
+      "differentScale",
+      "In use at another scale",
+      "#a49afa"
+    ],
+    [
+      "currentOutside",
+      "Current scale, outside visible rect",
+      "#54c7cc"
+    ],
+    [
+      "unknown",
+      "Other in use; ownership or draw status unproven",
+      "#9db0c5"
+    ],
+    [
+      "unused",
+      "Idle pool (not charged)",
+      "#415369"
+    ]
+  ],
+  "data": [
+    {
+      "cap": 64,
+      "pid": 10,
+      "anchor": 1500000,
+      "pools": [
+        [
+          2,
+          2
+        ]
+      ],
+      "rows": [
+        {
+          "ms": -500,
+          "id": 1,
+          "pool": 2,
+          "charged": 34603008,
+          "bytes": {
+            "releasedBusy": 9437184,
+            "differentScale": 2097152,
+            "currentOutside": 3145728,
+            "unknown": 19922944,
+            "unused": 4194304
+          },
+          "intersects": 5242880,
+          "busyDetail": {
+            "count": 1,
+            "omitted": 0,
+            "rows": [
+              {
+                "id": 6,
+                "resource": 106,
+                "bytes": 9437184,
+                "releaseMs": -100,
+                "returnMs": 200
+              }
+            ]
+          }
+        },
+        {
+          "ms": 500,
+          "id": 2,
+          "pool": 2,
+          "charged": 6291456,
+          "bytes": {
+            "releasedBusy": 2097152,
+            "differentScale": 0,
+            "currentOutside": 0,
+            "unknown": 4194304,
+            "unused": 0
+          },
+          "intersects": 0,
+          "busyDetail": {
+            "count": 1,
+            "omitted": 0,
+            "rows": [
+              {
+                "id": 2,
+                "resource": 102,
+                "bytes": 2097152,
+                "releaseMs": null,
+                "returnMs": null
+              }
+            ]
+          }
+        }
+      ],
+      "frame": null,
+      "focus": "explicit marker",
+      "metrics": {
+        "TileLedger.Sample": 2,
+        "TileLedger.Resource": 10,
+        "TileLedger.SampleTileOwner": 9,
+        "TileLedger.SampleOwners": 1,
+        "TileLedger.Release": 1,
+        "TileLedger.Return": 1,
+        "TileLedger.VizQuad": 1
+      },
+      "trace": "generated low-budget example",
+      "draw": [
+        {
+          "scope": [
+            1010,
+            1,
+            3,
+            5
+          ],
+          "count": 1
+        }
+      ],
+      "unverifiedCuts": 0
+    },
+    {
+      "cap": 512,
+      "pid": 20,
+      "anchor": 1500000,
+      "pools": [
+        [
+          2,
+          2
+        ]
+      ],
+      "rows": [
+        {
+          "ms": -500,
+          "id": 1,
+          "pool": 2,
+          "charged": 69206016,
+          "bytes": {
+            "releasedBusy": 18874368,
+            "differentScale": 4194304,
+            "currentOutside": 6291456,
+            "unknown": 39845888,
+            "unused": 8388608
+          },
+          "intersects": 10485760,
+          "busyDetail": {
+            "count": 1,
+            "omitted": 0,
+            "rows": [
+              {
+                "id": 6,
+                "resource": 106,
+                "bytes": 18874368,
+                "releaseMs": -100,
+                "returnMs": 200
+              }
+            ]
+          }
+        },
+        {
+          "ms": 500,
+          "id": 2,
+          "pool": 2,
+          "charged": 12582912,
+          "bytes": {
+            "releasedBusy": 4194304,
+            "differentScale": 0,
+            "currentOutside": 0,
+            "unknown": 8388608,
+            "unused": 0
+          },
+          "intersects": 0,
+          "busyDetail": {
+            "count": 1,
+            "omitted": 0,
+            "rows": [
+              {
+                "id": 2,
+                "resource": 102,
+                "bytes": 4194304,
+                "releaseMs": null,
+                "returnMs": null
+              }
+            ]
+          }
+        }
+      ],
+      "frame": null,
+      "focus": "explicit marker",
+      "metrics": {
+        "TileLedger.Sample": 2,
+        "TileLedger.Resource": 10,
+        "TileLedger.SampleTileOwner": 9,
+        "TileLedger.SampleOwners": 1,
+        "TileLedger.Release": 1,
+        "TileLedger.Return": 1,
+        "TileLedger.VizQuad": 1
+      },
+      "trace": "generated high-budget example",
+      "draw": [
+        {
+          "scope": [
+            1020,
+            1,
+            3,
+            5
+          ],
+          "count": 1
+        }
+      ],
+      "unverifiedCuts": 0
+    }
+  ]
+}
+</script>
+<script>
+const cfg=[['releasedBusy','Released, still compositor-busy','#ee965b'],['differentScale','In use at another scale','#a49afa'],['currentOutside','Current scale, outside visible rect','#54c7cc'],['unknown','Other in use; ownership or draw status unproven','#9db0c5'],['unused','Idle pool (not charged)','#415369']];
+const get=id=>document.getElementById(id),ns='http://www.w3.org/2000/svg',mib=n=>(n/1048576).toFixed(2)+' MiB',size=n=>Number.isSafeInteger(n)&&n>=0,finite=n=>Number.isFinite(n);
+const slider=get('time'),pos=get('position');
+const by=(tag,text,parent)=>{const x=document.createElement(tag);if(text!==null)x.textContent=String(text);parent.append(x);return x};
+const sv=(tag,attrs,parent)=>{const x=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))x.setAttribute(k,String(v));parent.append(x);return x};
+for(const [,label,color] of cfg){const li=by('li',null,get('legend'));const d=by('span',null,li);d.className='swatch';d.style.background=color;by('span',label,li)}
+function validate(m){
+ if(m?.schema!==1||!Array.isArray(m.data)||m.data.length!==2)throw Error('Expected a version 1 projection with two runs.');
+ for(const a of m.data){
+  if(!finite(a.cap)||a.cap<=0||a.cap>1048576||!Array.isArray(a.rows)||a.rows.length>100000||!Array.isArray(a.pools)||a.pools.length>1000||!Array.isArray(a.draw)||a.draw.length>10000)throw Error('Invalid projection dimensions.');
+  for(const p of a.pools)if(!Array.isArray(p)||p.length!==2||!size(p[0])||!size(p[1]))throw Error('Invalid pool.');
+  for(const x of a.rows){
+   if(!finite(x.ms)||Math.abs(x.ms)>2000||!size(x.id)||!size(x.pool)||!size(x.charged)||!size(x.intersects)||!cfg.every(([k])=>size(x.bytes?.[k]))||cfg.filter(([k])=>k!=='unused').reduce((s,[k])=>s+x.bytes[k],0)!==x.charged)throw Error('Invalid or unreconciled backing cut.');
+   const d=x.busyDetail;if(d&&(!size(d.count)||!size(d.omitted)||!Array.isArray(d.rows)||d.rows.length>32||d.rows.some(r=>!size(r.id)||!size(r.resource)||!size(r.bytes)||![r.releaseMs,r.returnMs].every(t=>t===null||finite(t)))))throw Error('Invalid lifecycle detail.');
+  }
+  for(const q of a.draw)if(!Array.isArray(q.scope)||q.scope.length!==4||!q.scope.every(v=>v===null||typeof v==='number'||typeof v==='string'&&v.length<=100)||!size(q.count))throw Error('Invalid draw count.');
+ }
+ return m;
+}
+let draws=[];
+function mount(input){
+ const model=validate(input);const peak=model.data.reduce((n,a)=>a.rows.reduce((m,r)=>Math.max(m,r.charged+r.bytes.unused),Math.max(n,a.cap*1048576)),32*1048576);
+ get('arms').replaceChildren();draws=[];
+ const xx=m=>52+(m+2000)*.125,yy=n=>166-n*150/peak;
+ for(const arm of model.data){
+  const pane=by('article',null,get('arms'));pane.className='pane';by('h2',arm.cap+' MiB budget',pane);
+  by('p',String(arm.trace??'local projection').slice(0,120),pane).className='muted';by('p',(arm.unverifiedCuts??0)+' unreconciled cuts excluded (not zero)',pane);
+  const label=by('label','Backing pool ',pane),select=by('select',null,label);select.setAttribute('aria-label','Backing pool at '+arm.cap+' MiB');for(const [pool,count] of arm.pools){const o=by('option',pool+' · '+count+' samples',select);o.value=pool}
+  const svg=sv('svg',{viewBox:'0 0 580 205',class:'plot',role:'img','aria-label':'Backing memory by time at '+arm.cap+' MiB'},pane);
+  const numbers=by('dl',null,pane),lifes=by('details',null,pane),lifeSummary=by('summary','Release → return evidence at selected census',lifes),lifeBody=by('div',null,lifes);lifeBody.className='scroll';
+  const viz=by('details',null,pane);by('summary','Viz draw counts within ±100 ms of marker',viz);const vz=by('div',null,viz);vz.className='scroll';for(const q of arm.draw)by('p','PID / host / layer / kind '+q.scope.join(' / ')+': '+q.count,vz);if(!arm.draw.length)by('p','No matching draw observations.',vz);
+  function draw(){const rows=arm.rows.filter(r=>r.pool===Number(select.value)).sort((a,b)=>a.ms-b.ms);svg.replaceChildren();
+   for(const n of [0,peak/2,peak]){sv('line',{x1:52,x2:552,y1:yy(n),y2:yy(n),stroke:'#405668'},svg);const t=sv('text',{x:4,y:yy(n)+4,fill:'#c6d8e8','font-size':11},svg);t.textContent=(n/1048576).toFixed(1)}
+   for(let t=-2000;t<=2000;t+=1000){const a=sv('text',{x:xx(t),y:190,fill:'#c6d8e8','font-size':12,'text-anchor':'middle'},svg);a.textContent=t/1000+' s'}
+   for(const r of rows){let u=0;for(const [k,,color] of cfg){const v=r.bytes[k];if(v>0)sv('rect',{x:xx(r.ms)-1,y:yy(u+v),width:2.2,height:150*v/peak,fill:color},svg);u+=v}}
+   sv('line',{x1:52,x2:552,y1:yy(arm.cap*1048576),y2:yy(arm.cap*1048576),stroke:'#f5e486','stroke-dasharray':'5 5'},svg);sv('line',{x1:xx(0),x2:xx(0),y1:16,y2:166,stroke:'#9da7b1','stroke-dasharray':'2 4'},svg);
+   const cursor=Number(slider.value);sv('line',{x1:xx(cursor),x2:xx(cursor),y1:16,y2:166,stroke:'#fff','stroke-width':2},svg);numbers.replaceChildren();lifeBody.replaceChildren();
+   const row=(k,v)=>{by('dt',k,numbers);by('dd',v,numbers)};const r=rows.filter(x=>x.ms<=cursor).at(-1);
+   if(!r){row('At cursor','No prior exact sample in this window');by('p','No lifecycle evidence at cursor.',lifeBody);return}
+   row('Charged backing',mib(r.charged));row('Sample '+r.id,r.ms.toFixed(1)+' ms · '+(cursor-r.ms).toFixed(1)+' ms before cursor');for(const [k,label] of cfg)row(label,mib(r.bytes[k]));row('Visible-rectangle intersections (not proof of draw)',mib(r.intersects));
+   const d=r.busyDetail;if(!d||!d.rows.length){by('p','No attributable busy backing rows.',lifeBody);return}by('p',d.count+' busy backing(s); '+d.omitted+' omitted from this bounded table.',lifeBody);
+   const table=by('table',null,lifeBody),tr=by('tr',null,table);for(const x of ['Backing','Resource','Bytes','Release → return'])by('th',x,tr);
+   for(const q of d.rows){const rr=by('tr',null,table);for(const x of [q.id,q.resource,mib(q.bytes),q.releaseMs===null||q.returnMs===null?'Unverified':q.releaseMs.toFixed(1)+' → '+q.returnMs.toFixed(1)+' ms'])by('td',x,rr)}
+  }
+  select.onchange=draw;draws.push(draw)
+ }
+ get('status').textContent='Loaded two local projections.';drawAll()
+}
+function drawAll(){pos.textContent=slider.value+' ms';for(const draw of draws)draw()}
+slider.oninput=drawAll;get('home').onclick=()=>{slider.value=-2000;drawAll();slider.focus()};get('zero').onclick=()=>{slider.value=0;drawAll();slider.focus()};
+get('file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>32*1024*1024)throw Error('Projection exceeds 32 MiB local viewer limit.');mount(JSON.parse(await f.text()))}catch(e){get('status').textContent=String(e.message??'Invalid local projection')}};
+get('shotfile').onchange=e=>{const f=e.target.files[0];if(!f)return;if(!['image/png','image/jpeg'].includes(f.type)||f.size>16*1024*1024){get('shotstatus').textContent='Choose a PNG or JPEG up to 16 MiB.';return}const r=new FileReader();r.onload=()=>{get('shot').src=r.result;get('shot').style.display='block';get('shotstatus').textContent='Local reference only; not a verified frame join.'};r.onerror=()=>get('shotstatus').textContent='Could not read the local screenshot.';r.readAsDataURL(f)};
+get('clearshot').onclick=()=>{get('shot').removeAttribute('src');get('shot').style.display='none';get('shotfile').value='';get('shotstatus').textContent='Reference cleared.'};
+get('demo').onclick=()=>mount(JSON.parse(get('demo-data').textContent));get('demo').click();
+</script></html>

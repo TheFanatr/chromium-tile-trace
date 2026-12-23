@@ -1,0 +1,92 @@
+{
+  "revision": "03768130ff041b65ae5b9ec12e4f1902756ffb44",
+  "repository": "https://chromium.googlesource.com/chromium/src.git",
+  "patches": [
+    {
+      "patch": "0001-tile-ledger.patch",
+      "sha256": "ff000dc2f72e0e59d1f60348d4609ae8047a11e1c4aa4b2a704a47247b785a6e",
+      "paths": [
+        "cc/layers/picture_layer_impl.cc",
+        "cc/layers/tile_display_layer_impl.cc",
+        "cc/layers/tile_display_layer_impl.h",
+        "cc/resources/resource_pool.cc",
+        "cc/resources/resource_pool.h",
+        "cc/tiles/tile_manager.cc",
+        "cc/trees/layer_tree_host_impl.cc",
+        "components/viz/service/layers/layer_context_impl.cc"
+      ]
+    },
+    {
+      "patch": "0002-owner-census.patch",
+      "sha256": "e6423d6919927b2ccf4a9ccbc9ae8681cedc8d6c559756c27eafab1e2d51ecb9",
+      "paths": [
+        "cc/resources/resource_pool.cc",
+        "cc/resources/resource_pool.h",
+        "cc/tiles/tile_manager.cc",
+        "cc/tiles/tile_manager.h",
+        "cc/tiles/tile_manager_client.h",
+        "cc/trees/layer_tree_host_impl.cc",
+        "cc/trees/layer_tree_host_impl.h"
+      ]
+    },
+    {
+      "patch": "0003-viz-draw-submission.patch",
+      "sha256": "76659f9aba12d1d090f64d7ab70451f5c508db8c7416580764e4bb07eb3190cb",
+      "paths": [
+        "cc/layers/tile_based_layer_impl.h",
+        "components/viz/service/display/resolved_frame_data.cc",
+        "components/viz/service/display/resolved_frame_data.h",
+        "components/viz/service/layers/layer_context_impl.cc"
+      ]
+    },
+    {
+      "patch": "0004-viz-wire.patch",
+      "sha256": "bb614a520d5498538b796ee52ec3b590b2fe957a67166347cf845e89cce241ce",
+      "paths": [
+        "cc/layers/tile_display_layer_impl.cc",
+        "cc/mojo_embedder/viz_layer_context.cc",
+        "cc/tiles/tiling_set_coverage_iterator.h",
+        "components/viz/service/layers/layer_context_impl.cc"
+      ]
+    }
+  ],
+  "base_sha256": {
+    "cc/layers/picture_layer_impl.cc": "1dda52f97b9fc8442baa03ef711dad57a6782c5ee483890dcbc2ad5cbbdda3b7",
+    "cc/layers/tile_based_layer_impl.h": "35121f81d6617a55c7732534c56ed1fb4bd5bddd93ee14d91732cfd7fe94ed51",
+    "cc/layers/tile_display_layer_impl.cc": "0dffef5ae78e2d5244269138b7cf5f2868777ded34535a17e8bdcee5d8722981",
+    "cc/layers/tile_display_layer_impl.h": "7d2f4896c5c15da6d81f92bd7697717a7569b2eb7474b8499c2e3308d41d112b",
+    "cc/mojo_embedder/viz_layer_context.cc": "e22fadc68f8f14999aace29409afd7438dffbb61fbb353e1454b7cda5dcf18c6",
+    "cc/resources/resource_pool.cc": "c4bbc471b811ba41a321cb427e93e481f06f715c4a460ee301ff0204f29f9a81",
+    "cc/resources/resource_pool.h": "a24d60e6d21c1e0ab1b3fb247e65d15e09354d89d5bc52223dd4fd9fa187142a",
+    "cc/tiles/tile_manager.cc": "4703606f058de77d959139683903215282b8b8d6278cc440cba0fe77accd3630",
+    "cc/tiles/tile_manager.h": "cc6000e9c9ff522cb0bea1590877a01aa67d94e3cf0bbbd8e086e10fe12e1fbc",
+    "cc/tiles/tile_manager_client.h": "2284c8c1c4234fcdf850393d4edafe4ab24d8714dc1cfeac6cf5281f157e89c5",
+    "cc/tiles/tiling_set_coverage_iterator.h": "9d50e3b7b193d98c6439f415a3d2cc6cd62030d8e36e0967cf2542ce126bc143",
+    "cc/trees/layer_tree_host_impl.cc": "cc9b869aade9bb6ee189bdc08dedfca854eade14bbe64cdff0cae550fb4c73b6",
+    "cc/trees/layer_tree_host_impl.h": "4aa6d30798ea4e2a4c3f0027d3fc287039f19d4d3ee389ba4cd5b65ce0cb90e2",
+    "components/viz/service/display/resolved_frame_data.cc": "4a4436004aa86d8c88eb49d45e5450d988f3e3b4875d447f8aac52f2da1074ad",
+    "components/viz/service/display/resolved_frame_data.h": "c674159e4ea7d7a467f5fb841277984f31f5171065d134b8a7ea554f3c37e930",
+    "components/viz/service/layers/layer_context_impl.cc": "3a3548f53672f60ff7a5f2b5d78fe22d570ed90c14871b07afe23f33fa7597ac"
+  },
+  "patched_sha256": {
+    "cc/layers/picture_layer_impl.cc": "650e9850be669e64ade4a83ed9e9e9eb2301b2aa33c7b28282f2a096aab87373",
+    "cc/layers/tile_based_layer_impl.h": "c8ff4e104650a0b87b4b89118d42afac4c9ed239a2aa4985968f14f15b6dcee5",
+    "cc/layers/tile_display_layer_impl.cc": "68201659b9ffe61e37429f10767d48fea7dcdf09d413a2f9e446075906cdab2e",
+    "cc/layers/tile_display_layer_impl.h": "2090f2418416282f59e20963b313af650f1403f57505580d3cc0770168f28eea",
+    "cc/mojo_embedder/viz_layer_context.cc": "598ca4f6f34aa0fbe54557b73162ff611a6d176c90386990a307d145c16384e5",
+    "cc/resources/resource_pool.cc": "502c58f1de79db6fe05e129537fc3a8b113dc59c881940f3c59ba6145ff4ddea",
+    "cc/resources/resource_pool.h": "f0135c0cd8420697f4708f62c71e5a12a1d5f0bcfdb3014ac61addabceaa7cc3",
+    "cc/tiles/tile_manager.cc": "1dce20ac51f076a9c99c07fbd99cb55031c6b8345007350f568b2a64cd7a2515",
+    "cc/tiles/tile_manager.h": "145d3dd7986fd98772882507c83e23dabab94a46bd07368eae01b640a4866ec5",
+    "cc/tiles/tile_manager_client.h": "f6b74d75cc99d86ba0f1aa72a511eac5d464542d63afc392d09230eddaa8b30b",
+    "cc/tiles/tiling_set_coverage_iterator.h": "924ba70ed79d811b4857f98ecfed2798695fd45faf65bcccdc4f089f8c7cd34f",
+    "cc/trees/layer_tree_host_impl.cc": "d7999258c0334f87e4417f9fe84f7d072346575a0a29d6818559baa315400075",
+    "cc/trees/layer_tree_host_impl.h": "5da4da9d183c387c9e84d3bcc1e2e32bb752d62793a214d6d849e286ef3b6408",
+    "components/viz/service/display/resolved_frame_data.cc": "7057153a861b19d9674803b61b720c31f06f965348ed4ed454df80f3f0695f43",
+    "components/viz/service/display/resolved_frame_data.h": "1a62019c4e26296be73bce9849032d80bbfbf580bfdbcca927c71a0454a49546",
+    "components/viz/service/layers/layer_context_impl.cc": "334d006557ab87762826193a4ded0e3fc46887fec9c55cac070c9ea63f046d39"
+  },
+  "verification": "all four patches applied in order to exact pinned upstream file contents; final per-file LF bytes independently matched retained cohorts",
+  "scope": "allocation/ownership and Viz producer metadata only; unrelated local Content Shell/TypeScript changes, capture-witness, sandbox diagnostics, binaries and raw traces excluded",
+  "limitations": "patch stack assembled from separately compiled retained cohorts; full combined browser rebuild unverified"
+}

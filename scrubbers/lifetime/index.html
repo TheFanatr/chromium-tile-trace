@@ -410,6 +410,19 @@ Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at
     return matching.length === 1 ? { kind: "observed", shot: matching[0] } : matching.length > 1 ? { kind: "ambiguous", shot: null } : { kind: "missing", shot: null };
   }
 
+  // scrubbers/lifetime/memory-peak.mjs
+  var memoryKeys = ["charged", "hard", "soft"];
+  function memoryPeak(samples) {
+    let peak = 1;
+    for (const sample of samples)
+      for (const key of memoryKeys) {
+        const value = sample[key];
+        if (Number.isFinite(value) && value > peak)
+          peak = value;
+      }
+    return peak;
+  }
+
   // scrubbers/lifetime/app.mjs
   var $ = (id) => document.getElementById(id);
   var ns = "http://www.w3.org/2000/svg";
@@ -664,7 +677,7 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
     const mem = $("memory");
     mem.replaceChildren();
     const samples = g.samples.filter((s) => s.ts >= left && s.ts <= right);
-    const peak = Math.max(1, ...samples.flatMap((s) => [s.charged ?? 0, s.hard ?? 0, s.soft ?? 0]).filter(Number.isFinite));
+    const peak = memoryPeak(samples);
     const y = (b) => 142 - 118 * b / peak;
     const lines = [["hard", "#f5e486"], ["soft", "#d3a3f5"], ["charged", "#71dfd6"]];
     for (const [k, c] of lines) {

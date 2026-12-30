@@ -3,6 +3,7 @@ import {describeBacking} from "./backing-detail.mjs";
 import {createFrameQueue,createScreenshotIndex} from "./draw-scheduling.mjs";
 import {stableRows,observedAt,rowHeight,scaledScroll} from "./vertical-viewport.mjs";
 import {selectScreenshot} from "./screenshot-clock.mjs";
+import {memoryPeak} from "./memory-peak.mjs";
 const $=id=>document.getElementById(id),ns='http://www.w3.org/2000/svg';
 const mm=n=>Number.isFinite(n)?(n/1048576).toFixed(2)+' MiB':'unknown',color={'in-use':'#60aee5',busy:'#ffae58',unused:'#708092'};
 const sv=(parent,t,attrs,text)=>{const e=document.createElementNS(ns,t);for(const[k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=String(text);parent.append(e);return e};
@@ -73,7 +74,7 @@ function showLayerGeometry(g,t){
 }
 function drawScreenshotMarks(svg,g,left,right,x,y1,y2){for(const shot of screenshotIndex.get(g)){if(shot.ts<left||shot.ts>right)continue;const at=x(shot.ts);const line=sv(svg,'line',{x1:at,x2:at,y1,y2,stroke:'#5ee7ff','stroke-width':1.5,'stroke-dasharray':'4 3','pointer-events':'none'});sv(line,'title',{},'Recorded screenshot observation '+(shot.frame??'')+' · '+((shot.ts-g.begin)/1000).toFixed(3)+' ms');sv(svg,'circle',{cx:at,cy:y1+3,r:3,fill:'#5ee7ff','pointer-events':'none'});}}
 function draw(){cursorQueue.cancel();const g=model.groups[+$('pool').value];if(!g)return;let t=Math.min(g.end,me(g));const span=$('zoom').value==='full'?Math.max(1,g.end-g.begin):Number($('zoom').value)*1e6;let left=Math.max(g.begin,Math.min(t-span/2,g.end-span)),right=Math.max(left+1,Math.min(g.end,left+span));const x=n=>180+800*(n-left)/(right-left),cursor=x(Math.max(left,Math.min(right,t)));$('position').textContent=((t-g.begin)/1000).toFixed(0)+' ms';
- const mem=$('memory');mem.replaceChildren();const samples=g.samples.filter(s=>s.ts>=left&&s.ts<=right);const peak=Math.max(1,...samples.flatMap(s=>[s.charged??0,s.hard??0,s.soft??0]).filter(Number.isFinite));const y=b=>142-118*b/peak;
+ const mem=$('memory');mem.replaceChildren();const samples=g.samples.filter(s=>s.ts>=left&&s.ts<=right);const peak=memoryPeak(samples);const y=b=>142-118*b/peak;
  const lines=[['hard','#f5e486'],['soft','#d3a3f5'],['charged','#71dfd6']];for(const [k,c] of lines){const v=samples.filter(s=>s.exact&&Number.isFinite(s[k]));for(let i=1;i<v.length;i++)if(v[i].ts-v[i-1].ts<=250000)sv(mem,'line',{x1:x(v[i-1].ts),y1:y(v[i-1][k]),x2:x(v[i].ts),y2:y(v[i][k]),stroke:c,'stroke-width':k==='charged'?2:1.5});}
  drawScreenshotMarks(mem,g,left,right,x,10,149);sv(mem,'line',{x1:cursor,x2:cursor,y1:10,y2:149,stroke:'#fff'});for(const [i,n] of [0,1,2,3,4].entries()){const ts=left+(right-left)*i/4;sv(mem,'text',{x:x(ts),y:162,class:'tick','text-anchor':'middle'},((ts-g.begin)/1000).toFixed(0)+' ms')};sv(mem,'text',{x:12,y:18,class:'tick'},mm(peak));const sample=g.samples.filter(s=>s.ts<=t).at(-1);$('metrics').textContent=sample?.exact?'Charged '+mm(sample.charged)+' · Hard '+mm(sample.hard)+' · Soft '+mm(sample.soft)+' · headroom '+(Number.isFinite(sample.hard)&&Number.isFinite(sample.charged)?mm(sample.hard-sample.charged):'unknown'):'No exact current sample';showImage(g,t);showLayerGeometry(g,t);drawNeed(g,t,left,right,x,cursor);
  const filter=$('search').value.trim(),dim=$('liveonly').checked,lanes=stableRows(g,filter),rh=rowHeight($('rowscale').value);

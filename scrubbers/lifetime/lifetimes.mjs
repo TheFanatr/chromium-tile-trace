@@ -2,6 +2,9 @@ import { ownerCuts } from '../owner/owner-ledger.mjs';
 const args=e=>e?.args?.data??e?.args??{};
 const int=Number.isSafeInteger;
 const num=x=>typeof x==='number'&&Number.isFinite(x);
+// Chromium trace timestamps can have fractional microseconds. Keep exact numerical
+// identity; reject out-of-range values without accepting coercion or rounding.
+const timestamp=x=>num(x)&&Math.abs(x)<=Number.MAX_SAFE_INTEGER;
 const key=(e,a)=>JSON.stringify([e.pid,a.pool_id,a.sample_id]);
 const laneKey=(pid,pool,backing)=>JSON.stringify([pid,pool,backing]);
 const states=new Set(['in-use','busy','unused']);
@@ -87,15 +90,15 @@ export function screenGeometry(events){
  const regions=[];
  for(const e of events){
   if(e.name!=='TileLedger.ScreenshotRegion')continue;
-  const a=args(e),i=[a.capture_source_id,a.capture_frame_sequence,a.capture_ts,a.producer_pid,a.pool_id,a.backing_id,a.pixel_width,a.pixel_height,a.rect_x,a.rect_y,a.rect_w,a.rect_h];
-  if(!i.every(int)||a.coordinate_space!=='screenshot-pixels'||a.capture_frame_sequence<0||a.pixel_width<=0||a.pixel_height<=0||a.rect_x<0||a.rect_y<0||a.rect_w<=0||a.rect_h<=0||a.rect_w>a.pixel_width-a.rect_x||a.rect_h>a.pixel_height-a.rect_y)continue;
+  const a=args(e),i=[a.capture_source_id,a.capture_frame_sequence,a.producer_pid,a.pool_id,a.backing_id,a.pixel_width,a.pixel_height,a.rect_x,a.rect_y,a.rect_w,a.rect_h];
+  if(!i.every(int)||!timestamp(a.capture_ts)||a.coordinate_space!=='screenshot-pixels'||a.capture_frame_sequence<0||a.pixel_width<=0||a.pixel_height<=0||a.rect_x<0||a.rect_y<0||a.rect_w<=0||a.rect_h<=0||a.rect_w>a.pixel_width-a.rect_x||a.rect_h>a.pixel_height-a.rect_y)continue;
   regions.push({sourceId:a.capture_source_id,frameSequence:a.capture_frame_sequence,ts:a.capture_ts,pid:a.producer_pid,pool:a.pool_id,backing:a.backing_id,width:a.pixel_width,height:a.pixel_height,x:a.rect_x,y:a.rect_y,w:a.rect_w,h:a.rect_h});
   if(regions.length>=20000)break;
  }
  return regions;
 }
 export function regionsForScreenshot(model,shot,pid,pool,backing,width,height){
- if(!shot||![shot.sourceId,shot.frameSequence,shot.ts,pid,pool,backing,width,height].every(int)||width<=0||height<=0)return [];
+ if(!shot||!timestamp(shot.ts)||![shot.sourceId,shot.frameSequence,pid,pool,backing,width,height].every(int)||width<=0||height<=0)return [];
  const same=s=>s.sourceId===shot.sourceId&&s.frameSequence===shot.frameSequence&&s.ts===shot.ts;
  if((model.screenshots??[]).filter(same).length!==1)return [];
  const rows=(model.screenshotRegions??[]).filter(r=>same(r)&&r.pid===pid&&r.pool===pool&&r.backing===backing&&r.width===width&&r.height===height&&[r.x,r.y,r.w,r.h].every(int)&&r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.w<=width-r.x&&r.h<=height-r.y);
@@ -108,28 +111,28 @@ export function regionsForScreenshot(model,shot,pid,pool,backing,width,height){
 // capture producer may witness an intended tile footprint on the exact image.
 // This is not a claim the tile was drawn, blank, or caused that frame.
 const demandKey=r=>JSON.stringify([r.pid,r.kind,r.decisionTs??r.ts,r.tile,r.layer,r.revision,r.kind==='drop'?r.pool:null,r.kind==='drop'?r.backing:null]);
-const knownDemand=r=>r&&['budget','missing','drop'].includes(r.kind)&&[r.pid,r.decisionTs??r.ts,r.tile,r.layer,r.revision].every(int)&&(r.kind!=='drop'||[r.pool,r.backing].every(int));
+const knownDemand=r=>r&&['budget','missing','drop'].includes(r.kind)&&timestamp(r.decisionTs??r.ts)&&[r.pid,r.tile,r.layer,r.revision].every(int)&&(r.kind!=='drop'||[r.pool,r.backing].every(int));
 const validPixels=r=>[r.width,r.height,r.x,r.y,r.w,r.h].every(int)&&r.width>0&&r.height>0&&r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.w<=r.width-r.x&&r.h<=r.height-r.y;
 export function screenTileGeometry(events){
  const regions=[];
  for(const e of events){
   if(e.name!=='TileProvenance.ScreenshotTileRegion')continue;
   const a=args(e);
-  if(a.coordinate_space!=='screenshot-pixels'||a.region_semantics!=='intended-tile-footprint'||![a.capture_source_id,a.capture_frame_sequence,a.capture_ts].every(int)||a.capture_frame_sequence<0)continue;
+  if(a.coordinate_space!=='screenshot-pixels'||a.region_semantics!=='intended-tile-footprint'||!timestamp(a.capture_ts)||![a.capture_source_id,a.capture_frame_sequence].every(int)||a.capture_frame_sequence<0)continue;
   const r={sourceId:a.capture_source_id,frameSequence:a.capture_frame_sequence,ts:a.capture_ts,pid:a.producer_pid,kind:a.decision_kind,decisionTs:a.decision_ts,tile:a.tile_id,layer:a.layer_id,revision:a.content_revision,pool:a.pool_id,backing:a.backing_id,width:a.pixel_width,height:a.pixel_height,x:a.rect_x,y:a.rect_y,w:a.rect_w,h:a.rect_h,semantics:a.region_semantics};
-  if(!knownDemand(r)||!int(r.decisionTs)||!validPixels(r))continue;
+  if(!knownDemand(r)||!timestamp(r.decisionTs)||!validPixels(r))continue;
   regions.push(r);if(regions.length>=20000)break;
  }
  return regions;
 }
 export function demandRegionsForScreenshot(model,shot,group,event,width,height){
- if(!shot||!group||!knownDemand(event)||event.pid!==group.pid||(event.kind==='drop'&&event.pool!==group.pool)||![shot.sourceId,shot.frameSequence,shot.ts,width,height].every(int)||width<=0||height<=0)return [];
+ if(!shot||!group||!knownDemand(event)||event.pid!==group.pid||(event.kind==='drop'&&event.pool!==group.pool)||!timestamp(shot.ts)||![shot.sourceId,shot.frameSequence,width,height].every(int)||width<=0||height<=0)return [];
  const same=s=>s.sourceId===shot.sourceId&&s.frameSequence===shot.frameSequence&&s.ts===shot.ts;
  if(!Array.isArray(model.screenshots)||!Array.isArray(group.needEvents)||model.screenshots.filter(same).length!==1)return [];
  const key=demandKey(event);
  // A duplicate decision is ambiguous even if all its other fields match.
  if((group.needEvents??[]).filter(e=>knownDemand(e)&&demandKey(e)===key).length!==1)return [];
- const matching=(Array.isArray(model.screenshotTileRegions)?model.screenshotTileRegions:[]).filter(r=>same(r)&&knownDemand(r)&&int(r.decisionTs)&&demandKey(r)===key&&r.semantics==='intended-tile-footprint'&&r.width===width&&r.height===height&&validPixels(r));
+ const matching=(Array.isArray(model.screenshotTileRegions)?model.screenshotTileRegions:[]).filter(r=>same(r)&&knownDemand(r)&&timestamp(r.decisionTs)&&demandKey(r)===key&&r.semantics==='intended-tile-footprint'&&r.width===width&&r.height===height&&validPixels(r));
  return matching.filter((r,i)=>matching.findIndex(x=>x.x===r.x&&x.y===r.y&&x.w===r.w&&x.h===r.h)===i);
 }
 

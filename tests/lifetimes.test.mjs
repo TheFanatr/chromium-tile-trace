@@ -97,3 +97,38 @@ test('exact captured-frame demand tile footprints work for unbacked tiles, not i
  assert.equal(lifetimes([...raw.slice(0,-1),{...R,args:{...R.args,rect_x:90}}]).screenshotTileRegions.length,0);
  assert.equal(lifetimes(raw.slice(0,-1)).screenshotTileRegions.length,0);
 });
+
+test('exact fractional capture and decision timestamps survive projection and matching, not rounded joins',()=>{
+ const capture=1550.625,decision=1500.25;
+ const S={name:'Screenshot',pid:1,ts:capture,args:{snapshot:'iVBORw0KGgo=',source_id:7,frame_sequence:9}};
+ const D={name:'TileProvenance.AllowProgressWithoutTile',pid:10,ts:decision,args:{required_for_draw:true,tile_id:9,layer_id:2,content_revision:5}};
+ const P={capture_source_id:7,capture_frame_sequence:9,capture_ts:capture,producer_pid:10,pixel_width:100,pixel_height:80,rect_x:5,rect_y:6,rect_w:20,rect_h:15,coordinate_space:'screenshot-pixels'};
+ const B={name:'TileLedger.ScreenshotRegion',pid:1,ts:2100,args:{...P,pool_id:-5,backing_id:7}};
+ const T={name:'TileProvenance.ScreenshotTileRegion',pid:1,ts:2100,args:{...P,decision_kind:'missing',decision_ts:decision,tile_id:9,layer_id:2,content_revision:5,region_semantics:'intended-tile-footprint'}};
+ const prefix=[...sample(0,1,[[7,'in-use',4]]),...sample(3000,2,[[7,'in-use',4]]),S,D];
+ const m=lifetimes([...prefix,B,T]),shot=m.screenshots[0],g=m.groups[0],event=g.needEvents[0];
+ assert.equal(m.screenshotRegions.length,1);assert.equal(m.screenshotTileRegions.length,1);
+ assert.equal(regionsForScreenshot(m,shot,10,-5,7,100,80).length,1);assert.equal(demandRegionsForScreenshot(m,shot,g,event,100,80).length,1);
+ assert.equal(m.screenshotRegions[0].ts,capture);assert.equal(m.screenshotTileRegions[0].decisionTs,decision);
+ for(const wrong of [capture-.125,capture+.125,Math.round(capture)]){
+  const q=lifetimes([...prefix,{...B,args:{...B.args,capture_ts:wrong}},{...T,args:{...T.args,capture_ts:wrong}}]);
+  assert.equal(q.screenshotRegions.length,1);assert.equal(q.screenshotTileRegions.length,1);
+  assert.equal(regionsForScreenshot(q,shot,10,-5,7,100,80).length,0);
+  assert.equal(demandRegionsForScreenshot(q,shot,g,event,100,80).length,0);
+ }
+ for(const wrong of [decision-.125,decision+.125,Math.round(decision)]){
+  const q=lifetimes([...prefix,B,{...T,args:{...T.args,decision_ts:wrong}}]);
+  assert.equal(q.screenshotTileRegions.length,1);assert.equal(demandRegionsForScreenshot(q,shot,g,event,100,80).length,0);
+ }
+ for(const invalid of [null,undefined,String(capture),NaN,Infinity,Number.MAX_SAFE_INTEGER+1]){
+  const q=lifetimes([...prefix,{...B,args:{...B.args,capture_ts:invalid}},{...T,args:{...T.args,decision_ts:invalid}}]);
+  assert.equal(q.screenshotRegions.length,0);assert.equal(q.screenshotTileRegions.length,0);
+ }
+ for(const wrong of [{rect_x:5.25},{rect_w:20.5},{capture_frame_sequence:9.5},{producer_pid:10.25},{pixel_width:100.5}]){
+  const q=lifetimes([...prefix,{...B,args:{...B.args,...wrong}},{...T,args:{...T.args,...wrong}}]);
+  assert.equal(q.screenshotRegions.length,0);assert.equal(q.screenshotTileRegions.length,0);
+ }
+ assert.equal(regionsForScreenshot({...m,screenshots:[shot,shot]},shot,10,-5,7,100,80).length,0);
+ assert.equal(demandRegionsForScreenshot({...m,screenshots:[shot,shot]},shot,g,event,100,80).length,0);
+ assert.equal(demandRegionsForScreenshot(m,shot,{...g,needEvents:[event,event]},event,100,80).length,0);
+});

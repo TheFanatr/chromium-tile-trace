@@ -423,6 +423,22 @@ Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at
     return peak;
   }
 
+  // scrubbers/lifetime/trace-cursor.mjs
+  function cursorRange(group) {
+    return Math.max(0, Math.ceil((group.end - group.begin) / 1000));
+  }
+  function eventCursor(group, ts) {
+    const exact = Math.max(group.begin, Math.min(group.end, ts));
+    return { exact, range: Math.min(cursorRange(group), Math.max(0, Math.round((exact - group.begin) / 1000))) };
+  }
+  function cursorTime(group, range, exact = null) {
+    return eventCursor(group, Number.isFinite(exact) ? exact : group.begin + Number(range) * 1000).exact;
+  }
+  function elapsedText(group, ts) {
+    const ms = (ts - group.begin) / 1000;
+    return ms.toFixed(6).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1") + " ms";
+  }
+
   // scrubbers/lifetime/app.mjs
   var $ = (id) => document.getElementById(id);
   var ns = "http://www.w3.org/2000/svg";
@@ -444,7 +460,13 @@ Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at
     parent.append(e);
     return e;
   };
-  var me = (g) => Number($("time").value) * 1000 + g.begin;
+  var exactCursor = null;
+  var me = (g) => cursorTime(g, $("time").value, exactCursor);
+  var jump = (g, ts) => {
+    const c = eventCursor(g, ts);
+    exactCursor = c.exact;
+    $("time").value = c.range;
+  };
   var model = null;
   var selected = null;
   var shotPick = null;
@@ -496,9 +518,9 @@ Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at
     selected = null;
     shotPick = null;
     needPick = null;
-    $("time").max = Math.max(1, Math.ceil((g.end - g.begin) / 1000));
+    $("time").max = cursorRange(g);
     const target = g.markers.find((x) => x.frame === 47)?.ts ?? g.begin;
-    $("time").value = Math.round((target - g.begin) / 1000);
+    jump(g, target);
     $("status").textContent = g.lanes.length + " backing IDs · " + g.samples.filter((x) => x.exact).length + "/" + g.samples.length + " exact cuts · producer " + g.pid + ", pool " + g.pool;
     draw();
   }
@@ -514,10 +536,11 @@ Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at
         const pic = el(b, "img");
         pic.src = s.src;
         pic.alt = s.frame ? "Frame " + s.frame : "Trace screenshot";
-        el(b, "span", s.frame ? "Frame " + s.frame : ((s.ts - g.begin) / 1000).toFixed(0) + " ms");
+        el(b, "span", s.frame ? "Frame " + s.frame : elapsedText(g, s.ts));
+        b.setAttribute("aria-label", (s.frame ? "Frame " + s.frame + " · " : "Recorded image · ") + elapsedText(g, s.ts));
         b.onclick = () => {
           shotPick = s;
-          $("time").value = Math.max(0, Math.ceil((s.ts - g.begin) / 1000));
+          jump(g, s.ts);
           draw();
         };
         stripButtons.push(b);
@@ -538,7 +561,7 @@ Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at
     if ($("shot").getAttribute("src") !== closest.src)
       $("shot").src = closest.src;
     $("shot").style.display = "block";
-    $("shotinfo").textContent = (picked.kind === "explicit" ? "Selected recorded image · " : "Last recorded image at or before cursor · ") + (Number.isFinite(closest.frame) ? "Frame " + closest.frame + " · " : "") + ((closest.ts - g.begin) / 1000).toFixed(3) + " ms · " + closest.source + " · image offset from cursor " + ((closest.ts - t) / 1000).toFixed(3) + " ms · Screen state between observations is unknown.";
+    $("shotinfo").textContent = (picked.kind === "explicit" ? "Selected recorded image · " : "Last recorded image at or before cursor · ") + (Number.isFinite(closest.frame) ? "Frame " + closest.frame + " · " : "") + elapsedText(g, closest.ts) + " · " + closest.source + " · image offset from cursor " + elapsedText({ begin: t }, closest.ts) + " · Screen state between observations is unknown.";
     const drawRegions = () => {
       const img = $("shot"), overlay = $("shotoverlay");
       overlay.replaceChildren();
@@ -587,7 +610,7 @@ Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at
     needPick = e;
     selected = null;
     shotPick = null;
-    $("time").value = Math.max(0, Math.round((e.ts - g.begin) / 1000));
+    jump(g, e.ts);
     if (e.kind === "drop" && Number.isSafeInteger(e.backing)) {
       selected = e.backing;
       $("search").value = String(e.backing);
@@ -608,13 +631,13 @@ Lifecycle events in window: ` + (events.length ? events.map((e) => e.type + " at
       sv(svg, "line", { x1: 180, x2: 980, y1: y, y2: y, stroke: "#354553" });
       for (const e of cur) {
         const dot = sv(svg, "circle", { cx: x(e.ts), cy: y, r: needPick === e ? 5 : 2.8, fill: c, stroke: needPick === e ? "white" : "none", "stroke-width": 1.5 });
-        sv(dot, "title", {}, label + " · tile " + e.tile + " · " + ((e.ts - g.begin) / 1000).toFixed(3) + " ms");
+        sv(dot, "title", {}, label + " · tile " + e.tile + " · " + elapsedText(g, e.ts));
         dot.onclick = () => goNeed(e, g);
       }
     });
     sv(svg, "line", { x1: cursor, x2: cursor, y1: 18, y2: 114, stroke: "#fff", "pointer-events": "none" });
     $("needcount").textContent = inView.length + " events in window · " + all.length + " in producer/pool view";
-    $("needdetail").textContent = needPick ? needTypes.find((x) => x[0] === needPick.kind)[1] + " · tile " + needPick.tile + " · layer " + needPick.layer + " · revision " + needPick.revision + " · " + ((needPick.ts - g.begin) / 1000).toFixed(3) + " ms" + (needPick.kind === "drop" ? " · exact backing #" + needPick.backing + " (ready at drop, not proved required)" : " · producer-level evidence; no exact backing attribution") : "Select an event or use Previous/Next. The producer-level demand tracks are not a proof of backing eviction causality.";
+    $("needdetail").textContent = needPick ? needTypes.find((x) => x[0] === needPick.kind)[1] + " · tile " + needPick.tile + " · layer " + needPick.layer + " · revision " + needPick.revision + " · " + elapsedText(g, needPick.ts) + (needPick.kind === "drop" ? " · exact backing #" + needPick.backing + " (ready at drop, not proved required)" : " · producer-level evidence; no exact backing attribution") : "Select an event or use Previous/Next. The producer-level demand tracks are not a proof of backing eviction causality.";
     if (needPick) {
       const r = needPick.layerRect;
       $("needdetail").textContent += Array.isArray(r) && r.length === 4 && r.every(Number.isSafeInteger) && r[2] > 0 && r[3] > 0 ? " · direct layer-space tile rect: x " + r[0] + ", y " + r[1] + " · " + r[2] + " × " + r[3] + " (not screen pixels)" : " · no direct tile rectangle recorded";
@@ -661,7 +684,7 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
         continue;
       const at = x(shot.ts);
       const line = sv(svg, "line", { x1: at, x2: at, y1, y2, stroke: "#5ee7ff", "stroke-width": 1.5, "stroke-dasharray": "4 3", "pointer-events": "none" });
-      sv(line, "title", {}, "Recorded screenshot observation " + (shot.frame ?? "") + " · " + ((shot.ts - g.begin) / 1000).toFixed(3) + " ms");
+      sv(line, "title", {}, "Recorded screenshot observation " + (shot.frame ?? "") + " · " + elapsedText(g, shot.ts));
       sv(svg, "circle", { cx: at, cy: y1 + 3, r: 3, fill: "#5ee7ff", "pointer-events": "none" });
     }
   }
@@ -670,11 +693,12 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
     const g = model.groups[+$("pool").value];
     if (!g)
       return;
-    let t = Math.min(g.end, me(g));
+    let t = me(g);
     const span = $("zoom").value === "full" ? Math.max(1, g.end - g.begin) : Number($("zoom").value) * 1e6;
     let left = Math.max(g.begin, Math.min(t - span / 2, g.end - span)), right = Math.max(left + 1, Math.min(g.end, left + span));
     const x = (n) => 180 + 800 * (n - left) / (right - left), cursor = x(Math.max(left, Math.min(right, t)));
-    $("position").textContent = ((t - g.begin) / 1000).toFixed(0) + " ms";
+    $("position").textContent = elapsedText(g, t);
+    $("time").setAttribute("aria-valuetext", elapsedText(g, t));
     const filter = $("search").value.trim(), dim = $("liveonly").checked, rh = rowHeight($("rowscale").value), mem = $("memory"), svg = $("lanes");
     const reuse = !dim && geometry?.g === g && geometry.left === left && geometry.right === right && geometry.filter === filter && geometry.rh === rh && geometry.selected === selected && geometry.memCursor.parentNode === mem && geometry.laneCursor.parentNode === svg;
     let memCursor, laneCursor;
@@ -778,6 +802,7 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
   var cursorQueue = createFrameQueue(draw, (cb) => requestAnimationFrame(cb), (id) => cancelAnimationFrame(id));
   $("pool").onchange = selectGroup;
   $("time").oninput = () => {
+    exactCursor = null;
     shotPick = null;
     needPick = null;
     cursorQueue.schedule();
@@ -791,13 +816,19 @@ Not screenshot pixels; shown separately from exact captured-frame overlays.`;
   $("liveonly").onchange = draw;
   $("rowscale").onchange = draw;
   $("first").onclick = () => {
-    $("time").value = 0;
+    const g = model.groups[+$("pool").value];
+    if (!g)
+      return;
+    jump(g, g.begin);
     shotPick = null;
     needPick = null;
     draw();
   };
   $("last").onclick = () => {
-    $("time").value = $("time").max;
+    const g = model.groups[+$("pool").value];
+    if (!g)
+      return;
+    jump(g, g.end);
     shotPick = null;
     needPick = null;
     draw();

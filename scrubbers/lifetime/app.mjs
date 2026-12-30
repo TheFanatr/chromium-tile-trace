@@ -11,6 +11,7 @@ const el=(parent,t,text)=>{const e=document.createElement(t);if(text!==undefined
 const me=(g)=>Number($('time').value)*1000+g.begin;
 let model=null,selected=null,shotPick=null,needPick=null;
 let screenshotIndex=null,stripShots=null,stripButtons=[],priorRowHeight=21;
+let geometry=null;
 function demo(){const p=1,k=-7;const E=(name,t,id,rest)=>({name:'TileLedger.'+name,pid:p,ts:t,args:{pool_id:k,sample_id:id,...rest}});const e=[];
  for(let i=0;i<6;i++){const ts=i*100000;const ids=i<2?[1]:i<4?[1,2]:[2];e.push(E('Sample',ts,i,{charged_bytes:ids.length*1048576,in_use_count:ids.length,busy_count:0,unused_count:0,hard_bytes:4*1048576,soft_bytes:3*1048576}));for(const id of ids)e.push(E('Resource',ts,i,{backing_id:id,resource_id:100+id,content_id:id,state:'in-use',bytes:1048576}));}
  e.push(E('Destroy',350000,3,{backing_id:1,resource_id:101,bytes:1048576}));return lifetimes(e)}
@@ -74,13 +75,17 @@ function showLayerGeometry(g,t){
 }
 function drawScreenshotMarks(svg,g,left,right,x,y1,y2){for(const shot of screenshotIndex.get(g)){if(shot.ts<left||shot.ts>right)continue;const at=x(shot.ts);const line=sv(svg,'line',{x1:at,x2:at,y1,y2,stroke:'#5ee7ff','stroke-width':1.5,'stroke-dasharray':'4 3','pointer-events':'none'});sv(line,'title',{},'Recorded screenshot observation '+(shot.frame??'')+' · '+((shot.ts-g.begin)/1000).toFixed(3)+' ms');sv(svg,'circle',{cx:at,cy:y1+3,r:3,fill:'#5ee7ff','pointer-events':'none'});}}
 function draw(){cursorQueue.cancel();const g=model.groups[+$('pool').value];if(!g)return;let t=Math.min(g.end,me(g));const span=$('zoom').value==='full'?Math.max(1,g.end-g.begin):Number($('zoom').value)*1e6;let left=Math.max(g.begin,Math.min(t-span/2,g.end-span)),right=Math.max(left+1,Math.min(g.end,left+span));const x=n=>180+800*(n-left)/(right-left),cursor=x(Math.max(left,Math.min(right,t)));$('position').textContent=((t-g.begin)/1000).toFixed(0)+' ms';
- const mem=$('memory');mem.replaceChildren();const samples=g.samples.filter(s=>s.ts>=left&&s.ts<=right);const peak=memoryPeak(samples);const y=b=>142-118*b/peak;
+ const filter=$('search').value.trim(),dim=$('liveonly').checked,rh=rowHeight($('rowscale').value),mem=$('memory'),svg=$('lanes');
+ const reuse=!dim&&geometry?.g===g&&geometry.left===left&&geometry.right===right&&geometry.filter===filter&&geometry.rh===rh&&geometry.selected===selected&&geometry.memCursor.parentNode===mem&&geometry.laneCursor.parentNode===svg;
+ let memCursor,laneCursor;
+ if(!reuse){mem.replaceChildren();const samples=g.samples.filter(s=>s.ts>=left&&s.ts<=right);const peak=memoryPeak(samples);const y=b=>142-118*b/peak;
  const lines=[['hard','#f5e486'],['soft','#d3a3f5'],['charged','#71dfd6']];for(const [k,c] of lines){const v=samples.filter(s=>s.exact&&Number.isFinite(s[k]));for(let i=1;i<v.length;i++)if(v[i].ts-v[i-1].ts<=250000)sv(mem,'line',{x1:x(v[i-1].ts),y1:y(v[i-1][k]),x2:x(v[i].ts),y2:y(v[i][k]),stroke:c,'stroke-width':k==='charged'?2:1.5});}
- drawScreenshotMarks(mem,g,left,right,x,10,149);sv(mem,'line',{x1:cursor,x2:cursor,y1:10,y2:149,stroke:'#fff'});for(const [i,n] of [0,1,2,3,4].entries()){const ts=left+(right-left)*i/4;sv(mem,'text',{x:x(ts),y:162,class:'tick','text-anchor':'middle'},((ts-g.begin)/1000).toFixed(0)+' ms')};sv(mem,'text',{x:12,y:18,class:'tick'},mm(peak));const sample=g.samples.filter(s=>s.ts<=t).at(-1);$('metrics').textContent=sample?.exact?'Charged '+mm(sample.charged)+' · Hard '+mm(sample.hard)+' · Soft '+mm(sample.soft)+' · headroom '+(Number.isFinite(sample.hard)&&Number.isFinite(sample.charged)?mm(sample.hard-sample.charged):'unknown'):'No exact current sample';showImage(g,t);showLayerGeometry(g,t);drawNeed(g,t,left,right,x,cursor);
- const filter=$('search').value.trim(),dim=$('liveonly').checked,lanes=stableRows(g,filter),rh=rowHeight($('rowscale').value);
+ drawScreenshotMarks(mem,g,left,right,x,10,149);memCursor=sv(mem,'line',{x1:cursor,x2:cursor,y1:10,y2:149,stroke:'#fff'});for(const [i,n] of [0,1,2,3,4].entries()){const ts=left+(right-left)*i/4;sv(mem,'text',{x:x(ts),y:162,class:'tick','text-anchor':'middle'},((ts-g.begin)/1000).toFixed(0)+' ms')};sv(mem,'text',{x:12,y:18,class:'tick'},mm(peak));}const sample=g.samples.filter(s=>s.ts<=t).at(-1);$('metrics').textContent=sample?.exact?'Charged '+mm(sample.charged)+' · Hard '+mm(sample.hard)+' · Soft '+mm(sample.soft)+' · headroom '+(Number.isFinite(sample.hard)&&Number.isFinite(sample.charged)?mm(sample.hard-sample.charged):'unknown'):'No exact current sample';showImage(g,t);showLayerGeometry(g,t);drawNeed(g,t,left,right,x,cursor);
+ const lanes=reuse?geometry.lanes:stableRows(g,filter);
  const observed=lanes.reduce((n,l)=>n+(observedAt(l,t)?1:0),0);
  $('count').textContent=lanes.length+' of '+g.lanes.length+' stable rows · '+observed+' observed at cursor';
- const svg=$('lanes'),box=$('lanebox'),beforeTop=box.scrollTop,beforeLeft=box.scrollLeft,width=svg.getBoundingClientRect().width;
+ if(reuse){for(const line of [geometry.memCursor,geometry.laneCursor]){line.setAttribute('x1',String(cursor));line.setAttribute('x2',String(cursor));}}
+ else{geometry=null;const box=$('lanebox'),beforeTop=box.scrollTop,beforeLeft=box.scrollLeft,width=svg.getBoundingClientRect().width;
  const targetTop=scaledScroll(beforeTop,priorRowHeight,rh,width);priorRowHeight=rh;
  const active=document.activeElement;const focused=active?.ownerSVGElement===svg?active.getAttribute('data-backing-id'):null;
  svg.replaceChildren();const height=Math.max(50,32+lanes.length*rh);svg.setAttribute('viewBox','0 0 1000 '+height);
@@ -89,10 +94,11 @@ function draw(){cursorQueue.cancel();const g=model.groups[+$('pool').value];if(!
  lanes.forEach((l,i)=>{const y=32+rh*i;const row=sv(svg,'g',{opacity:dim&&!observedAt(l,t)&&selected!==l.id?0.32:1});if(i%2||selected===l.id)sv(row,'rect',{x:0,y,width:1000,height:rh,fill:selected===l.id?'#263849':'#141e28'});const label=sv(row,'text',{x:7,y:y+rh/2+4,class:'rowlabel',tabindex:0,role:'button','aria-label':'Backing '+l.id,'aria-pressed':String(selected===l.id),'data-backing-id':l.id},'#'+l.id+' · '+mm(l.maxBytes));const pick=()=>{needPick=null;selected=l.id;draw()};label.onclick=pick;label.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick()}};
  for(const s of l.segments){if(s.to<left||s.from>right)continue;const a=x(Math.max(s.from,left)),b=x(Math.min(s.to,right));const bar=sv(row,'rect',{x:a,y:y+rh*0.19,width:Math.max(1.5,b-a),height:rh*0.62,rx:1,fill:color[s.state]??'#9b89b2'});sv(bar,'title',{},'Backing '+l.id+' · '+s.state+' · '+mm(s.bytes)+' · resource '+s.resource+' · content '+s.content);bar.onclick=pick}
  for(const e of l.events){if(e.ts<left||e.ts>right)continue;const mark=sv(row,'line',{x1:x(e.ts),x2:x(e.ts),y1:y+rh*0.1,y2:y+rh*0.9,stroke:e.type==='Destroy'?'#f76e6e':e.type==='Return'?'#b4e8af':'#fdd888','stroke-width':2});sv(mark,'title',{},e.type+' · resource '+e.resource);mark.onclick=pick}});
- drawScreenshotMarks(svg,g,left,right,x,23,height);sv(svg,'line',{x1:cursor,x2:cursor,y1:23,y2:height,stroke:'#fff','stroke-width':1,'pointer-events':'none'});
- $('detail').textContent=describeBacking(g,selected,t,left,right);
+ drawScreenshotMarks(svg,g,left,right,x,23,height);laneCursor=sv(svg,'line',{x1:cursor,x2:cursor,y1:23,y2:height,stroke:'#fff','stroke-width':1,'pointer-events':'none'});
  box.scrollTop=targetTop;box.scrollLeft=beforeLeft;
  if(focused!==null)[...svg.querySelectorAll('[data-backing-id]')].find(e=>e.getAttribute('data-backing-id')===focused)?.focus({preventScroll:true});
+ if(!dim)geometry={g,left,right,filter,rh,selected,lanes,memCursor,laneCursor};}
+ $('detail').textContent=describeBacking(g,selected,t,left,right);
 }
 const cursorQueue=createFrameQueue(draw,cb=>requestAnimationFrame(cb),id=>cancelAnimationFrame(id));
 $('pool').onchange=selectGroup;$('time').oninput=()=>{shotPick=null;needPick=null;cursorQueue.schedule()};$('zoom').onchange=draw;$('search').oninput=()=>{needPick=null;selected=null;draw()};$('liveonly').onchange=draw;$('rowscale').onchange=draw;$('first').onclick=()=>{$('time').value=0;shotPick=null;needPick=null;draw()};$('last').onclick=()=>{$('time').value=$('time').max;shotPick=null;needPick=null;draw()};$('demo').onclick=()=>mount(demo());

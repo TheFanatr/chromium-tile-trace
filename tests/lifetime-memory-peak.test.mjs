@@ -15,7 +15,7 @@ test('shipped offline bundle mounts cap-sized generated projection and redraws n
  const html=readFileSync(new URL('../scrubbers/lifetime/index.html',import.meta.url),'utf8');
  const scripts=[...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
  expect(scripts.length).toBe(2);expect(JSON.parse(scripts[0])).toBeNull();
- class El{constructor(tag){this.tag=tag;this.children=[];this.style={};this.attrs={};this.value='';this.textContent='';this.scrollTop=0;this.scrollLeft=0;}append(e){this.children.push(e)}replaceChildren(){this.children=[]}setAttribute(k,v){this.attrs[k]=v}getAttribute(k){return this.attrs[k]}removeAttribute(k){delete this.attrs[k]}getBoundingClientRect(){return {width:1000}}querySelectorAll(){return []}}
+ class El{constructor(tag){this.tag=tag;this.children=[];this.style={};this.attrs={};this.value='';this.textContent='';this.scrollTop=0;this.scrollLeft=0;}append(e){e.parentNode=this;this.children.push(e)}replaceChildren(){for(const e of this.children)e.parentNode=null;this.children=[]}setAttribute(k,v){this.attrs[k]=v}getAttribute(k){return this.attrs[k]}removeAttribute(k){delete this.attrs[k]}getBoundingClientRect(){return {width:1000}}querySelectorAll(){return []}}
  const nodes=new Map();const get=k=>{if(!nodes.has(k))nodes.set(k,new El(k));return nodes.get(k)};
  get('preload').textContent='null';get('zoom').value='full';get('rowscale').value='21';get('search').value='';
  runInNewContext(scripts[1],{document:{getElementById:get,createElement:t=>new El(t),createElementNS:(_,t)=>new El(t)},requestAnimationFrame:()=>1,cancelAnimationFrame:()=>{}});
@@ -25,6 +25,14 @@ test('shipped offline bundle mounts cap-sized generated projection and redraws n
  expect(get('status').textContent).toContain('0/200000 exact cuts');
  const label=()=>get('memory').children.at(-1).textContent;
  expect(label()).toBe('64.00 MiB');
+ const line=()=>get('memory').children.find(e=>e.attrs.stroke==='#fff');
+ const original=line(),firstLane=get('lanes').children[0],x=original.attrs.x1;
+ get('last').onclick();expect(line()).toBe(original);expect(get('lanes').children[0]).toBe(firstLane);expect(line().attrs.x1).not.toBe(x);
+ get('first').onclick();expect(line()).toBe(original);expect(line().attrs.x1).toBe(x);
+ get('liveonly').checked=true;get('liveonly').onchange();expect(line()).not.toBe(original);
+ let old=line();get('last').onclick();expect(line()).not.toBe(old);
+ get('liveonly').checked=false;get('liveonly').onchange();get('first').onclick();old=line();
+ get('rowscale').value='44';get('rowscale').onchange();expect(line()).not.toBe(old);
  get('zoom').value='2';get('zoom').onchange();expect(label()).toBe('8.00 MiB');
  get('zoom').value='full';get('zoom').onchange();expect(label()).toBe('64.00 MiB');
 });
